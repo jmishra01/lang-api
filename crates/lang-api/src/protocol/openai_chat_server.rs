@@ -1,9 +1,8 @@
 //! The Chat Completions codec in reverse: what a server that speaks it needs.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use serde_json::{Map, Value, json};
 
+use super::reverse::{as_str, invalid, now, only, unsupported};
 use super::{Incoming, OpenAiChat, ServerProtocol, StreamEncoder, array, parse_data_url, parse_effort, string};
 use crate::{Error, Event, FinishReason, Message, Part, Request, Response, Role, Source, Tool};
 
@@ -234,10 +233,6 @@ fn usage(response: &Response) -> Value {
     })
 }
 
-fn now() -> std::time::Duration {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
-}
-
 fn decode_tool(tool: &Value) -> Result<Tool, Error> {
     only(tool, &["type", "function"], "tools")?;
     if tool["type"] != "function" {
@@ -385,28 +380,4 @@ fn decode_part(part: &Value) -> Result<Part, Error> {
         }
         other => Err(unsupported(&format!("a {other:?} part"))),
     }
-}
-
-/// Refuses any field but these, so that none is dropped unnoticed. Null ones say nothing.
-fn only(value: &Value, known: &[&str], what: &str) -> Result<(), Error> {
-    let fields = value.as_object().ok_or_else(|| invalid(what))?;
-    match fields
-        .iter()
-        .find(|(key, value)| !value.is_null() && !known.contains(&key.as_str()))
-    {
-        Some((key, _)) => Err(unsupported(&format!("{key:?} in {what}"))),
-        None => Ok(()),
-    }
-}
-
-fn as_str<'a>(value: &'a Value, field: &str) -> Result<&'a str, Error> {
-    value.as_str().ok_or_else(|| invalid(field))
-}
-
-fn invalid(field: &str) -> Error {
-    Error::Decode(format!("invalid field {field:?}"))
-}
-
-fn unsupported(what: &str) -> Error {
-    Error::Unsupported(what.to_owned())
 }
