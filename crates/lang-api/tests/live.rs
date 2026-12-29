@@ -202,3 +202,47 @@ async fn gemini_caching_off() {
     let request = common::text(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).cache(Cache::Off);
     Client::from_env().send(&request).await.unwrap();
 }
+
+/// The reply is JSON of the asked-for shape.
+async fn structured(model: &str) {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": { "city": { "type": "string" }, "celsius": { "type": "integer" } },
+        "required": ["city", "celsius"],
+        "additionalProperties": false
+    });
+    let mut request = Request::new(model)
+        .user("It is 31 degrees Celsius in Pune.")
+        .schema(schema);
+    request.max_output_tokens = Some(1000);
+
+    let reply = Client::from_env().send(&request).await.unwrap();
+
+    assert_eq!(reply.finish, FinishReason::Stop);
+    let value: serde_json::Value = serde_json::from_str(&reply.text()).unwrap();
+    assert_eq!(value, serde_json::json!({ "city": "Pune", "celsius": 31 }));
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_structured() {
+    structured(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_chat_structured() {
+    structured(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn anthropic_structured() {
+    structured(&model("anthropic", "ANTHROPIC_MODEL", "claude-haiku-5-5")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn gemini_structured() {
+    structured(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
+}
