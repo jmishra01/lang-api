@@ -7,6 +7,7 @@
 - OpenAI Chat Completions codec, `OpenAiChat`, for OpenAI and compatible servers; `openai-chat` in the CLI.
 - Gemini support through the Interactions API, `Gemini` and the `gemini` feature.
 - Images and files in user messages: `Part::Image`, `Part::File` and `Source`.
+- `Request::effort` sets the reasoning effort.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.

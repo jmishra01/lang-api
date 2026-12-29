@@ -14,6 +14,8 @@ pub struct Request {
     /// Providers that no longer accept it return [`Error::Unsupported`](crate::Error::Unsupported).
     pub temperature: Option<f32>,
     pub tools: Vec<Tool>,
+    /// How hard the model should think before answering. Unset leaves the model's default.
+    pub effort: Option<Effort>,
     /// Provider-specific fields, merged into the body last. They override generated fields.
     pub extra: Map<String, Value>,
 }
@@ -41,10 +43,34 @@ impl Request {
         self
     }
 
+    pub fn effort(mut self, effort: Effort) -> Self {
+        self.effort = Some(effort);
+        self
+    }
+
     pub fn tool(mut self, tool: Tool) -> Self {
         self.tools.push(tool);
         self
     }
+}
+
+/// How much reasoning to spend. More is slower and costs more output tokens.
+///
+/// Models take only some of these. A level the protocol cannot express is
+/// [`Error::Unsupported`](crate::Error::Unsupported); one that the model does not take is an
+/// error from the API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effort {
+    /// No reasoning. Gemini cannot express this.
+    Off,
+    /// Anthropic has no such level.
+    Minimal,
+    Low,
+    Medium,
+    High,
+    XHigh,
+    /// Gemini has no such level.
+    Max,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+#[cfg(feature = "openai")]
+use crate::Effort;
 use crate::{Error, Event, RateLimit, Request, Response};
 
 #[cfg(feature = "anthropic")]
@@ -130,4 +132,18 @@ fn file_name(name: Option<&str>, media_type: &str) -> String {
         _ => "txt",
     };
     name.map_or_else(|| format!("file.{extension}"), str::to_owned)
+}
+
+/// OpenAI's name for a level, which is the widest set.
+#[cfg(feature = "openai")]
+fn openai_effort(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Off => "none",
+        Effort::Minimal => "minimal",
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::High => "high",
+        Effort::XHigh => "xhigh",
+        Effort::Max => "max",
+    }
 }

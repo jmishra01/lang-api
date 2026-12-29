@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{Protocol, StreamDecoder, array, base64, index, string};
-use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage};
+use crate::{
+    Effort, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
+};
 
 const NAME: &str = "anthropic-messages";
 
@@ -63,6 +65,22 @@ impl Protocol for Anthropic {
         });
         if let Some(system) = &request.system {
             body["system"] = json!(system);
+        }
+        match request.effort {
+            None => {}
+            // Turning thinking off is a setting of its own here.
+            Some(Effort::Off) => body["thinking"] = json!({ "type": "disabled" }),
+            Some(Effort::Minimal) => return Err(Error::Unsupported("minimal effort".to_owned())),
+            Some(effort) => {
+                let level = match effort {
+                    Effort::Low => "low",
+                    Effort::Medium => "medium",
+                    Effort::High => "high",
+                    Effort::XHigh => "xhigh",
+                    _ => "max",
+                };
+                body["output_config"] = json!({ "effort": level });
+            }
         }
         if !request.tools.is_empty() {
             body["tools"] = request
