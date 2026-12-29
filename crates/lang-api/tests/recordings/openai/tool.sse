@@ -1,0 +1,36 @@
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_008c9e2f95a47812006b3350c75cd487d08de6441fd5df212f","object":"response","created_at":1798525127,"status":"in_progress","access_programs":null,"background":false,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":100,"max_tool_calls":null,"model":"gpt-4o-mini-2024-07-18","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":null,"effort":null,"summary":null},"safety_identifier":null,"service_tier":"auto","store":true,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Current weather in a city","name":"weather","output_schema":null,"parameters":{"properties":{"city":{"type":"string"}},"required":["city"],"type":"object"},"strict":false}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":0}
+
+event: response.in_progress
+data: {"type":"response.in_progress","response":{"id":"resp_008c9e2f95a47812006b3350c75cd487d08de6441fd5df212f","object":"response","created_at":1798525127,"status":"in_progress","access_programs":null,"background":false,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":100,"max_tool_calls":null,"model":"gpt-4o-mini-2024-07-18","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":null,"effort":null,"summary":null},"safety_identifier":null,"service_tier":"auto","store":true,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Current weather in a city","name":"weather","output_schema":null,"parameters":{"properties":{"city":{"type":"string"}},"required":["city"],"type":"object"},"strict":false}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":1}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item":{"id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","type":"function_call","status":"in_progress","arguments":"","call_id":"call_bsxlD03GEjP9QAK9NA31WnWm","name":"weather"},"output_index":0,"sequence_number":2}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"{\"","item_id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","obfuscation":"WrZH5CVaoPIyF7","output_index":0,"sequence_number":3}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"city","item_id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","obfuscation":"OL70UlRVytbN","output_index":0,"sequence_number":4}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"\":\"","item_id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","obfuscation":"qTcffIDjrwUdC","output_index":0,"sequence_number":5}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"P","item_id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","obfuscation":"8aNNCAbnVnQcpdO","output_index":0,"sequence_number":6}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"une","item_id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","obfuscation":"cQ4jfddZ67MSI","output_index":0,"sequence_number":7}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"\"}","item_id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","obfuscation":"rppuLllyQ4vpM5","output_index":0,"sequence_number":8}
+
+event: response.function_call_arguments.done
+data: {"type":"response.function_call_arguments.done","arguments":"{\"city\":\"Pune\"}","item_id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","output_index":0,"sequence_number":9}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","type":"function_call","status":"completed","arguments":"{\"city\":\"Pune\"}","call_id":"call_bsxlD03GEjP9QAK9NA31WnWm","name":"weather"},"output_index":0,"sequence_number":10}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_008c9e2f95a47812006b3350c75cd487d08de6441fd5df212f","object":"response","created_at":1798525127,"status":"completed","access_programs":null,"background":false,"completed_at":1798525128,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":100,"max_tool_calls":null,"model":"gpt-4o-mini-2024-07-18","moderation":null,"output":[{"id":"fc_008c9e2f95a47812006b3350c7e24087d0a1372d94ed69285c","type":"function_call","status":"completed","arguments":"{\"city\":\"Pune\"}","call_id":"call_bsxlD03GEjP9QAK9NA31WnWm","name":"weather"}],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":null,"effort":null,"summary":null},"safety_identifier":null,"service_tier":"default","store":true,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Current weather in a city","name":"weather","output_schema":null,"parameters":{"properties":{"city":{"type":"string"}},"required":["city"],"type":"object"},"strict":false}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":{"input_tokens":47,"input_tokens_details":{"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_12h_tokens":0,"ttl_30m_tokens":0},"cached_tokens":0},"output_tokens":15,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":62},"user":null,"metadata":{}},"sequence_number":11}
+

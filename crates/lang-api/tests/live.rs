@@ -1,0 +1,78 @@
+//! Smoke tests against the real APIs. They cost a little money, so they are ignored by default:
+//!
+//! ```text
+//! cargo test -p lang-api --test live openai -- --ignored
+//! ```
+//!
+//! They need `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. `OPENAI_MODEL` and `ANTHROPIC_MODEL` pick
+//! another model.
+
+#![cfg(all(feature = "openai", feature = "anthropic"))]
+
+mod common;
+
+use lang_api::{Client, Event, FinishReason, Message, Part, Request, Response};
+
+fn model(provider: &str, variable: &str, default: &str) -> String {
+    let name = std::env::var(variable).unwrap_or_else(|_| default.to_owned());
+    format!("{provider}:{name}")
+}
+
+async fn streamed(client: &Client, request: &Request) -> (String, Response) {
+    let mut stream = client.stream(request).await.unwrap();
+    let mut text = String::new();
+    while let Some(event) = stream.next().await.unwrap() {
+        match event {
+            Event::Text(delta) => text.push_str(&delta),
+            Event::Done(response) => return (text, *response),
+            _ => {}
+        }
+    }
+    panic!("stream ended without Done");
+}
+
+/// A text reply both ways, then a tool call answered in a second turn.
+async fn smoke(model: &str) {
+    let client = Client::from_env();
+
+    let whole = client.send(&common::text(model)).await.unwrap();
+    assert_eq!(whole.finish, FinishReason::Stop);
+    assert!(whole.text().to_lowercase().contains("pong"), "{}", whole.text());
+    assert!(whole.usage.input_tokens > 0 && whole.usage.output_tokens > 0);
+    assert!(whole.rate_limit.requests_remaining.is_some(), "{:?}", whole.rate_limit);
+
+    let (text, done) = streamed(&client, &common::text(model)).await;
+    assert_eq!(text, done.text());
+    assert_eq!(done.finish, FinishReason::Stop);
+
+    let request = common::tool(model);
+    let (_, call) = streamed(&client, &request).await;
+    assert_eq!(call.finish, FinishReason::ToolCalls);
+    let id = call
+        .message
+        .content
+        .iter()
+        .find_map(|part| match part {
+            Part::ToolCall { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .expect("a tool call");
+
+    let request = request
+        .message(call.message)
+        .message(Message::tool_result(id, "31 degrees Celsius"));
+    let answer = client.send(&request).await.unwrap();
+    assert!(answer.text().contains("31"), "{}", answer.text());
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai() {
+    smoke(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn anthropic() {
+    smoke(&model("anthropic", "ANTHROPIC_MODEL", "claude-haiku-5-5")).await;
+}
