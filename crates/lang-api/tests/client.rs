@@ -5,7 +5,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
-use lang_api::protocol::{Anthropic, OpenAi};
+use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat};
 use lang_api::{Client, Error, Event, Request};
 use server::serve_each;
 
@@ -175,4 +175,22 @@ async fn a_silent_server_times_out_without_a_retry() {
     // One connection for each call.
     listener.set_nonblocking(true).unwrap();
     assert_eq!(std::iter::from_fn(|| listener.accept().ok()).count(), 2);
+}
+
+#[tokio::test]
+async fn a_server_without_a_key_gets_no_authorization_header() {
+    let stream = concat!(
+        "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (url, server) = serve("200 OK", stream);
+    let client = Client::new().provider_at("local", OpenAiChat::compatible(), "", url);
+
+    let mut stream = client.stream(&Request::new("local:m").user("hello")).await.unwrap();
+
+    assert_eq!(stream.next().await.unwrap(), Some(Event::Text("hi".into())));
+    assert!(matches!(stream.next().await.unwrap(), Some(Event::Done(response)) if response.text() == "hi"));
+    let request = server.join().unwrap();
+    assert!(request.starts_with("POST /v1/chat/completions HTTP/1.1"));
+    assert!(!request.contains("authorization"));
 }

@@ -14,7 +14,7 @@ use std::fs;
 use std::path::Path;
 
 use lang_api::Request;
-use lang_api::protocol::{Anthropic, OpenAi, Protocol};
+use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat, Protocol};
 
 async fn record(provider: &str, protocol: &dyn Protocol, key: &str, model: &str) {
     let key = std::env::var(key).unwrap_or_else(|_| panic!("{key} is not set"));
@@ -55,6 +55,12 @@ async fn record(provider: &str, protocol: &dyn Protocol, key: &str, model: &str)
 #[ignore = "calls the real API and overwrites the recordings"]
 async fn openai() {
     record("openai", &OpenAi, "OPENAI_API_KEY", "gpt-4o-mini").await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API and overwrites the recordings"]
+async fn openai_chat() {
+    record("openai-chat", &OpenAiChat::default(), "OPENAI_API_KEY", "gpt-4o-mini").await;
 }
 
 #[tokio::test]

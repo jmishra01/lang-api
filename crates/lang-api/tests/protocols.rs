@@ -1,4 +1,4 @@
-use lang_api::protocol::{Anthropic, OpenAi, Protocol};
+use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat, Protocol};
 use lang_api::{Error, Event, FinishReason, Message, Part, Request, Response, Tool, Usage};
 use serde_json::{Value, json};
 
@@ -213,6 +213,128 @@ fn errors_inside_a_stream_are_reported() {
     for result in [
         decode_stream(&Anthropic, vec![anthropic]),
         decode_stream(&OpenAi, vec![openai]),
+    ] {
+        assert!(matches!(result, Err(Error::Api { ref body, .. }) if body.contains("Overloaded")));
+    }
+}
+
+fn chat_reply() -> Value {
+    json!({
+        "id": "chatcmpl_1", "model": "m",
+        "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": "Checking.", "reasoning_content": "hm",
+            "tool_calls": [{ "id": "call_1", "type": "function",
+                "function": { "name": "weather", "arguments": "{\"city\":\"Pune\"}" } }]
+        } }],
+        "usage": { "prompt_tokens": 30, "completion_tokens": 5, "prompt_tokens_details": { "cached_tokens": 10 } }
+    })
+}
+
+#[test]
+fn chat_decodes_to_the_shared_meaning() {
+    let response = OpenAiChat::default().decode(chat_reply()).unwrap();
+
+    assert_eq!(response.finish, FinishReason::ToolCalls);
+    assert_eq!(response.text(), "Checking.");
+    assert_eq!(
+        response.usage,
+        Usage {
+            input_tokens: 30,
+            output_tokens: 5,
+            cached_input_tokens: 10
+        }
+    );
+}
+
+#[test]
+fn chat_encodes_a_tool_round_trip() {
+    let turn = Anthropic.decode(anthropic_reply()).unwrap().message;
+    let request = weather_request()
+        .message(turn)
+        .message(Message::tool_result("toolu_1", "31C"));
+
+    let body = OpenAiChat::default().encode("m", &request).unwrap();
+
+    assert_eq!(body["messages"][0], json!({ "role": "system", "content": "Be brief." }));
+    assert_eq!(body["messages"][2]["content"], Value::Null);
+    assert_eq!(body["messages"][2]["tool_calls"][0]["function"]["name"], "weather");
+    assert_eq!(
+        body["messages"][3],
+        json!({ "role": "tool", "tool_call_id": "toolu_1", "content": "31C" })
+    );
+    assert_eq!(body["tools"][0]["function"]["name"], "weather");
+}
+
+#[test]
+fn chat_replays_its_own_message_unchanged() {
+    let turn = OpenAiChat::default().decode(chat_reply()).unwrap().message;
+    let request = weather_request().message(turn);
+
+    let body = OpenAiChat::default().encode("m", &request).unwrap();
+
+    assert_eq!(body["messages"][2], chat_reply()["choices"][0]["message"]);
+}
+
+#[test]
+fn chat_names_the_output_limit_for_the_server() {
+    let mut request = weather_request();
+    request.max_output_tokens = Some(10);
+
+    let openai = OpenAiChat::default().encode("m", &request).unwrap();
+    let other = OpenAiChat::compatible().encode("m", &request).unwrap();
+
+    assert_eq!(openai["max_completion_tokens"], 10);
+    assert_eq!(other["max_tokens"], 10);
+    assert!(other.get("max_completion_tokens").is_none());
+}
+
+#[test]
+fn chat_stream_matches_the_whole_reply() {
+    let chunk = |delta: Value, finish: Value| {
+        json!({ "id": "chatcmpl_1", "model": "m", "usage": null,
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
+    };
+    let call = |arguments: &str| json!({ "tool_calls": [{ "index": 0, "function": { "arguments": arguments } }] });
+    let mut decoder = OpenAiChat::default().stream_decoder();
+    let mut events = Vec::new();
+    for data in [
+        chunk(
+            json!({ "role": "assistant", "content": "", "reasoning_content": "h" }),
+            Value::Null,
+        ),
+        chunk(json!({ "reasoning_content": "m" }), Value::Null),
+        chunk(json!({ "content": "Check" }), Value::Null),
+        chunk(json!({ "content": "ing." }), Value::Null),
+        chunk(
+            json!({ "tool_calls": [{ "index": 0, "id": "call_1", "type": "function",
+                "function": { "name": "weather", "arguments": "" } }] }),
+            Value::Null,
+        ),
+        chunk(call("{\"city\":"), Value::Null),
+        chunk(call("\"Pune\"}"), Value::Null),
+        chunk(json!({}), json!("tool_calls")),
+        json!({ "id": "chatcmpl_1", "model": "m", "choices": [], "usage": chat_reply()["usage"] }),
+    ] {
+        events.extend(decoder.push(data).unwrap());
+    }
+    events.extend(decoder.end().unwrap());
+
+    let whole = OpenAiChat::default().decode(chat_reply()).unwrap();
+    let response = done(&events);
+    assert_eq!(response.message, whole.message);
+    assert_eq!(response.finish, whole.finish);
+    assert_eq!(response.usage, whole.usage);
+    assert_eq!(events[0], Event::Text("Check".into()));
+    assert!(matches!(&events[2], Event::ToolCallStart { index: 0, name, .. } if name == "weather"));
+}
+
+#[test]
+fn chat_errors_in_a_successful_reply_are_reported() {
+    let body = json!({ "error": { "message": "Overloaded" } });
+
+    for result in [
+        OpenAiChat::default().decode(body.clone()).map(|_| Vec::new()),
+        decode_stream(&OpenAiChat::default(), vec![body]),
     ] {
         assert!(matches!(result, Err(Error::Api { ref body, .. }) if body.contains("Overloaded")));
     }
