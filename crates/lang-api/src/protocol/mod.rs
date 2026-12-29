@@ -38,6 +38,11 @@ pub trait Protocol: Send + Sync {
         &[]
     }
 
+    /// Headers that only some request bodies need.
+    fn body_headers(&self, _body: &Value) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     /// The header that takes the API key as it is, for providers that do not use a bearer token.
     fn api_key_header(&self) -> Option<&'static str> {
         None

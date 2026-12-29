@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat};
-use lang_api::{Client, Error, Event, Request};
+use lang_api::{Client, Error, Event, Fallback, Request};
 use server::serve_each;
 
 /// Serves one canned HTTP response and returns the request head that arrived.
@@ -208,4 +208,18 @@ async fn gemini_takes_the_key_in_its_own_header() {
     assert!(request.starts_with("POST /v1/interactions HTTP/1.1"));
     assert!(request.contains("x-goog-api-key: test-key"));
     assert!(!request.contains("authorization"));
+}
+
+#[tokio::test]
+async fn a_fallback_sends_the_beta_header() {
+    let body = r#"{"id":"m","model":"second","stop_reason":"end_turn","content":[],"usage":{}}"#;
+    let (url, server) = serve("200 OK", body);
+    let client = Client::new().provider_at("anthropic", Anthropic, "key", url);
+    let request = Request::new("anthropic:first").user("hi").fallback(Fallback::Default);
+
+    let response = client.send(&request).await.unwrap();
+
+    assert_eq!(response.model, "second");
+    let sent = server.join().unwrap();
+    assert!(sent.contains("anthropic-beta: server-side-fallback-2026-07-01"));
 }

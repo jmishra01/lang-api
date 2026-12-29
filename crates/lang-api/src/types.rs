@@ -23,6 +23,9 @@ pub struct Request {
     /// root an object, and give every object `additionalProperties: false` and all of its
     /// properties in `required`.
     pub schema: Option<Value>,
+    /// Which model the provider should ask when the requested one declines. Only Anthropic can
+    /// express this. [`Response::model`] says which model answered.
+    pub fallback: Option<Fallback>,
     /// Whether to cache the prompt for later requests that start the same way. Unset leaves the
     /// provider's default, which for Anthropic is not to.
     pub cache: Option<Cache>,
@@ -63,6 +66,11 @@ impl Request {
         self
     }
 
+    pub fn fallback(mut self, fallback: Fallback) -> Self {
+        self.fallback = Some(fallback);
+        self
+    }
+
     pub fn cache(mut self, cache: Cache) -> Self {
         self.cache = Some(cache);
         self
@@ -91,6 +99,17 @@ pub enum Effort {
     XHigh,
     /// Gemini has no such level.
     Max,
+}
+
+/// Other models to try, on the provider's side, when a model declines to answer. It is not for
+/// errors such as rate limits. Which models take it, and which may stand in for which, is up to
+/// the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fallback {
+    /// The provider picks, by why the request was declined.
+    Default,
+    /// These models in order, named without the provider prefix.
+    Models(Vec<String>),
 }
 
 /// Prompt caching. A provider reuses a cached start of a prompt for less than it charges to read
@@ -248,6 +267,7 @@ pub struct Tool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Response {
     pub id: String,
+    /// The model that answered, as the provider names it.
     pub model: String,
     pub message: Message,
     pub finish: FinishReason,

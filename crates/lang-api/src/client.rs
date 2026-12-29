@@ -178,7 +178,11 @@ impl Client {
 
     fn post(&self, provider: &Provider, body: &Value) -> RequestBuilder {
         let url = format!("{}{}", provider.base_url, provider.protocol.path());
-        self.http.post(url).json(body)
+        let mut request = self.http.post(url).json(body);
+        for (name, value) in provider.protocol.body_headers(body) {
+            request = request.header(*name, *value);
+        }
+        request
     }
 
     /// `GET /models` on one provider, returned as received.

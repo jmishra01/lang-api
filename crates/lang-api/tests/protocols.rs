@@ -1,6 +1,6 @@
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
 use lang_api::{
-    Cache, Effort, Error, Event, FinishReason, Message, Part, Request, Response, Role, Source, Tool, Usage,
+    Cache, Effort, Error, Event, Fallback, FinishReason, Message, Part, Request, Response, Role, Source, Tool, Usage,
 };
 use serde_json::{Value, json};
 
@@ -693,4 +693,46 @@ fn a_schema_goes_to_each_protocols_own_field() {
         Gemini.encode("m", &request).unwrap()["response_format"],
         json!({ "type": "text", "mime_type": "application/json", "schema": schema })
     );
+}
+
+#[test]
+fn only_anthropic_takes_a_fallback() {
+    let request = weather_request().fallback(Fallback::Default);
+    let body = Anthropic.encode("m", &request).unwrap();
+    assert_eq!(body["fallbacks"], "default");
+    assert!(!Anthropic.body_headers(&body).is_empty());
+    let plain = Anthropic.encode("m", &weather_request()).unwrap();
+    assert!(Anthropic.body_headers(&plain).is_empty());
+
+    let request = weather_request().fallback(Fallback::Models(vec!["a".into(), "b".into()]));
+    let body = Anthropic.encode("m", &request).unwrap();
+    assert_eq!(body["fallbacks"], json!([{ "model": "a" }, { "model": "b" }]));
+
+    for protocol in [&OpenAi as &dyn Protocol, &OpenAiChat::default(), &Gemini] {
+        assert!(matches!(protocol.encode("m", &request), Err(Error::Unsupported(_))));
+    }
+}
+
+#[test]
+fn a_streamed_fallback_names_the_model_that_answered() {
+    let fallback = json!({ "type": "fallback", "from": { "model": "first" }, "to": { "model": "second" } });
+    let events = vec![
+        json!({ "type": "message_start", "message": { "id": "msg_1", "model": "first", "content": [], "usage": {} } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": fallback }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text", "text": "Sure." } }),
+        json!({ "type": "content_block_stop", "index": 1 }),
+        json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": {} }),
+        json!({ "type": "message_stop" }),
+    ];
+    let events = decode_stream(&Anthropic, events).unwrap();
+    let response = done(&events);
+
+    assert_eq!(response.model, "second");
+    assert_eq!(response.text(), "Sure.");
+    // The block goes back in its place, which needs the beta header again.
+    let request = weather_request().message(response.message.clone()).user("Thanks");
+    let body = Anthropic.encode("m", &request).unwrap();
+    assert_eq!(body["messages"][1]["content"][0], fallback);
+    assert!(!Anthropic.body_headers(&body).is_empty());
 }
