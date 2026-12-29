@@ -24,6 +24,8 @@
 //! let request = Request::new("openai:gpt-4o-mini").message(Message::new(Role::User, vec![picture, question]));
 //! ```
 //!
+//! With the `schemars` feature, `Client::extract` reads a reply into your own type.
+//!
 //! [`Client::stream`] returns the same reply as [`Event`]s while it is generated.
 //!
 //! Failed requests are retried; see [`Client::max_retries`] and [`Client::timeout`].
@@ -33,6 +35,8 @@ pub mod protocol;
 
 mod client;
 mod error;
+#[cfg(feature = "schemars")]
+mod extract;
 mod retry;
 mod sse;
 mod stream;

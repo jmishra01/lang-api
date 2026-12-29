@@ -26,8 +26,12 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets
       - run: cargo test --locked --workspace
+      - name: With every feature
+        run: |
+          cargo clippy --locked --workspace --all-targets --all-features
+          cargo test --locked --workspace --all-features
       - name: Each provider feature on its own
         run: |
-          for features in "" openai anthropic gemini; do
+          for features in "" openai anthropic gemini schemars; do
             cargo clippy --locked -p lang-api --no-default-features --features "$features"
           done

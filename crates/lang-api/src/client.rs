@@ -17,6 +17,8 @@ pub struct Client {
     providers: HashMap<String, Provider>,
     timeout: Duration,
     max_retries: u32,
+    #[cfg(feature = "schemars")]
+    pub(crate) extract_retries: u32,
 }
 
 #[derive(Clone)]
@@ -47,6 +49,8 @@ impl Client {
             providers: HashMap::new(),
             timeout: TIMEOUT,
             max_retries: MAX_RETRIES,
+            #[cfg(feature = "schemars")]
+            extract_retries: 2,
         }
     }
 
@@ -71,6 +75,14 @@ impl Client {
     /// request, and neither is a stream that has started.
     pub fn max_retries(mut self, max_retries: u32) -> Self {
         self.max_retries = max_retries;
+        self
+    }
+
+    /// How many times [`Client::extract`] asks again for a reply that does not deserialize.
+    /// The default is 2.
+    #[cfg(feature = "schemars")]
+    pub fn extract_retries(mut self, extract_retries: u32) -> Self {
+        self.extract_retries = extract_retries;
         self
     }
 

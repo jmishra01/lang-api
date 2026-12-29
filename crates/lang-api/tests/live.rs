@@ -246,3 +246,47 @@ async fn anthropic_structured() {
 async fn gemini_structured() {
     structured(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
 }
+
+#[cfg(feature = "schemars")]
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema, PartialEq)]
+struct Weather {
+    city: String,
+    celsius: i32,
+    note: Option<String>,
+}
+
+/// The derived schema is one the provider takes.
+#[cfg(feature = "schemars")]
+async fn extract(model: &str) {
+    let request = Request::new(model).user("It is 31 degrees Celsius in Pune. Leave the note null.");
+    let (weather, _) = Client::from_env().extract::<Weather>(&request).await.unwrap();
+    assert_eq!((weather.city.as_str(), weather.celsius), ("Pune", 31));
+}
+
+#[cfg(feature = "schemars")]
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_extract() {
+    extract(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+}
+
+#[cfg(feature = "schemars")]
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_chat_extract() {
+    extract(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
+}
+
+#[cfg(feature = "schemars")]
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn anthropic_extract() {
+    extract(&model("anthropic", "ANTHROPIC_MODEL", "claude-haiku-5-5")).await;
+}
+
+#[cfg(feature = "schemars")]
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn gemini_extract() {
+    extract(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
+}

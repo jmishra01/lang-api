@@ -20,6 +20,12 @@ pub enum Error {
     },
     /// The response did not have the expected shape.
     Decode(String),
+    /// `Client::extract` got no value of the asked-for type.
+    Extract {
+        reason: String,
+        /// The last reply. Its usage is the total over all attempts.
+        response: Box<crate::Response>,
+    },
 }
 
 impl fmt::Display for Error {
@@ -33,6 +39,7 @@ impl fmt::Display for Error {
             Self::Http(error) => write!(f, "request failed: {error}"),
             Self::Api { status, body, .. } => write!(f, "API returned status {status}: {body}"),
             Self::Decode(what) => write!(f, "unexpected response: {what}"),
+            Self::Extract { reason, .. } => write!(f, "could not extract a value: {reason}"),
         }
     }
 }
