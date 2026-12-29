@@ -36,6 +36,7 @@ Change the model string to `openai:gpt-4o-mini` and the same program uses OpenAI
 - Reasoning: `Request::effort` sets how hard the model thinks, from `Effort::Off` to `Effort::Max`.
 - Caching: `Request::cache(Cache::On)` asks Anthropic to cache the prompt. OpenAI and Gemini cache unasked.
 - Structured output: `Request::schema` makes the reply JSON that follows a JSON Schema.
+- Typed replies: with the `schemars` feature, `Client::extract::<T>` returns your type and retries a reply that does not fit.
 - Tools: add them with `Request::tool`, answer a call with `Message::tool_result`.
 - Failures: connection errors, 429 and 5xx are retried twice (`Client::max_retries`), each attempt limited to 10 minutes
   (`Client::timeout`). `Response` and `Error::Api` carry the provider's `RateLimit`.

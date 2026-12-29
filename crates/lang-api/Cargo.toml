@@ -15,13 +15,18 @@ default = ["openai", "anthropic", "gemini"]
 openai = []
 anthropic = []
 gemini = []
+# `Client::extract`, which reads a reply into your own type.
+schemars = ["dep:schemars", "dep:serde"]
 
 [dependencies]
+schemars = { workspace = true, optional = true }
 base64.workspace = true
 httpdate.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
+serde = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+serde.workspace = true
 tokio = { workspace = true, features = ["full"] }
