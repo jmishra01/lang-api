@@ -15,6 +15,8 @@
 - `Request::fallback` asks Anthropic for another model on a refusal. Thinking and tool calls of the
   model that declined are left out of the reply.
 - `ServerProtocol`: `OpenAiChat` and `Anthropic` can decode requests and encode replies and streams.
+- `lang-api-gateway`, a server for OpenAI Chat Completions and Anthropic Messages clients, and
+  `Client::protocol_of`.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.

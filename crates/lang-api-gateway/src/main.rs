@@ -1,0 +1,32 @@
+use std::process::ExitCode;
+
+use lang_api::Client;
+use tokio::net::TcpListener;
+
+const DEFAULT_ADDRESS: &str = "127.0.0.1:4000";
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let value = |name| std::env::var(name).ok().filter(|value: &String| !value.is_empty());
+    let address = value("LANG_API_GATEWAY_ADDRESS").unwrap_or_else(|| DEFAULT_ADDRESS.to_owned());
+    let key = value("LANG_API_GATEWAY_KEY");
+
+    let listener = TcpListener::bind(&address).await?;
+    let address = listener.local_addr()?;
+    if key.is_none() && !address.ip().is_loopback() {
+        return Err(format!("set LANG_API_GATEWAY_KEY to listen on {address}, which others can reach").into());
+    }
+    eprintln!("listening on http://{address}");
+    axum::serve(listener, lang_api_gateway::router(Client::from_env(), key)).await?;
+    Ok(())
+}

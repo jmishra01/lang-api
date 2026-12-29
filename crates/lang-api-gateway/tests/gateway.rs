@@ -1,0 +1,186 @@
+//! The gateway in front of a local server that stands in for a provider.
+
+#[path = "../../lang-api/tests/common/server.rs"]
+mod server;
+
+use lang_api::Client;
+use lang_api::protocol::{Anthropic, OpenAiChat};
+use reqwest::Response;
+use serde_json::{Value, json};
+use server::serve_each;
+
+/// Starts a gateway with the providers `chat` and `claude`, both at `provider`.
+async fn gateway(provider: &str, key: Option<&str>) -> String {
+    let client = Client::new()
+        .provider_at("chat", OpenAiChat::default(), "secret", provider)
+        .provider_at("claude", Anthropic, "secret", provider)
+        .max_retries(0);
+    let router = lang_api_gateway::router(client, key.map(str::to_owned));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+async fn post(url: String, body: &Value) -> Response {
+    reqwest::Client::new().post(url).json(body).send().await.unwrap()
+}
+
+async fn json_of(response: Response) -> Value {
+    response.json().await.unwrap()
+}
+
+fn ask(model: &str) -> Value {
+    json!({ "model": model, "max_tokens": 9, "messages": [{ "role": "user", "content": "hi" }] })
+}
+
+const CHAT_REPLY: &str = r#"{"id":"c","model":"m","choices":[{"message":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}"#;
+
+const CHAT_STREAM: &str = concat!(
+    "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n",
+    "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: [DONE]\n\n",
+);
+
+const CLAUDE_STREAM: &str = concat!(
+    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"m\",\"content\":[]}}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n",
+    "data: {\"type\":\"message_stop\"}\n\n",
+);
+
+#[tokio::test]
+async fn an_anthropic_client_reaches_a_chat_provider() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY), ("200 OK", "", CHAT_STREAM)]);
+    let url = gateway(&provider, None).await;
+
+    let reply = json_of(post(format!("{url}/messages"), &ask("chat:m")).await).await;
+    let mut body = ask("chat:m");
+    body["stream"] = json!(true);
+    let stream = post(format!("{url}/messages"), &body).await.text().await.unwrap();
+
+    assert_eq!(reply["content"][0]["text"], "hello");
+    assert_eq!(reply["stop_reason"], "end_turn");
+    for event in ["message_start", "content_block_delta", "message_stop"] {
+        assert!(stream.contains(&format!("event: {event}\n")), "{stream}");
+    }
+    assert!(!stream.contains("[DONE]"));
+    assert!(requests.join().unwrap()[0].starts_with("POST /v1/chat/completions"));
+}
+
+#[tokio::test]
+async fn a_chat_client_streams_from_anthropic() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CLAUDE_STREAM)]);
+    let url = gateway(&provider, None).await;
+    let mut body = ask("claude:m");
+    body["stream"] = json!(true);
+
+    let stream = post(format!("{url}/chat/completions"), &body)
+        .await
+        .text()
+        .await
+        .unwrap();
+
+    assert!(stream.contains("\"content\":\"hello\""), "{stream}");
+    assert!(stream.ends_with("data: [DONE]\n\n"), "{stream}");
+    assert!(!stream.contains("event:"));
+    assert!(requests.join().unwrap()[0].starts_with("POST /v1/messages"));
+}
+
+#[tokio::test]
+async fn a_stream_that_breaks_off_ends_with_an_error() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", "data: {\"type\":\"ping\"}\n\n")]);
+    let url = gateway(&provider, None).await;
+    let mut body = ask("claude:m");
+    body["stream"] = json!(true);
+
+    let stream = post(format!("{url}/messages"), &body).await.text().await.unwrap();
+
+    assert!(stream.starts_with("event: error\n"), "{stream}");
+    requests.join().unwrap();
+}
+
+#[tokio::test]
+async fn fields_without_a_common_meaning_stay_in_their_own_format() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY)]);
+    let url = gateway(&provider, None).await;
+    let mut body = ask("claude:m");
+    body["top_p"] = json!(0.5);
+
+    let refused = post(format!("{url}/chat/completions"), &body).await;
+    body["model"] = json!("chat:m");
+    let passed = post(format!("{url}/chat/completions"), &body).await;
+
+    assert_eq!(refused.status(), 400);
+    assert!(
+        json_of(refused).await["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("top_p")
+    );
+    assert_eq!(passed.status(), 200);
+    assert!(requests.join().unwrap()[0].contains("\"top_p\":0.5"));
+}
+
+#[tokio::test]
+async fn errors_come_in_the_clients_format() {
+    let (provider, requests) = serve_each(vec![
+        (
+            "429 Too Many Requests",
+            "retry-after: 7\r\n",
+            r#"{"error":"slow down"}"#,
+        ),
+        ("401 Unauthorized", "", r#"{"error":"bad key sk-abc"}"#),
+    ]);
+    let url = gateway(&provider, None).await;
+
+    let unknown = post(format!("{url}/messages"), &ask("nope:m")).await;
+    assert_eq!(unknown.status(), 404);
+    let unknown = json_of(unknown).await;
+    assert_eq!(unknown["type"], "error");
+    assert_eq!(unknown["error"]["type"], "not_found_error");
+
+    let limited = post(format!("{url}/chat/completions"), &ask("chat:m")).await;
+    assert_eq!(limited.status(), 429);
+    assert_eq!(limited.headers()["retry-after"], "7");
+
+    let denied = post(format!("{url}/chat/completions"), &ask("chat:m")).await;
+    assert_eq!(denied.status(), 502);
+    assert!(!denied.text().await.unwrap().contains("sk-abc"));
+    requests.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_configured_key_is_required() {
+    let url = gateway("http://127.0.0.1:1/v1", Some("open-sesame")).await;
+    let request = || {
+        reqwest::Client::new()
+            .post(format!("{url}/messages"))
+            .json(&ask("nope:m"))
+    };
+
+    let without = request().send().await.unwrap();
+    let wrong = request().header("x-api-key", "open-sesamE").send().await.unwrap();
+    let bearer = request().bearer_auth("open-sesame").send().await.unwrap();
+    let header = request().header("x-api-key", "open-sesame").send().await.unwrap();
+    let form = reqwest::Client::new()
+        .post(format!("{url}/messages"))
+        .bearer_auth("open-sesame")
+        .body(ask("nope:m").to_string())
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (without.status(), wrong.status()),
+        (401.try_into().unwrap(), 401.try_into().unwrap())
+    );
+    // Past the check, the model is what fails.
+    assert_eq!(
+        (bearer.status(), header.status()),
+        (404.try_into().unwrap(), 404.try_into().unwrap())
+    );
+    assert_eq!(form.status(), 415);
+}

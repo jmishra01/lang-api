@@ -146,6 +146,11 @@ impl Client {
         self
     }
 
+    /// The [`Protocol::name`] spoken by the provider that a `provider:model` string names.
+    pub fn protocol_of(&self, model: &str) -> Result<&'static str, Error> {
+        Ok(self.split(model)?.0.protocol.name())
+    }
+
     /// Sends a request and waits for the whole reply.
     pub async fn send(&self, request: &Request) -> Result<Response, Error> {
         let (provider, model) = self.route(request)?;
@@ -168,11 +173,14 @@ impl Client {
     }
 
     fn route<'a>(&'a self, request: &'a Request) -> Result<(&'a Provider, &'a str), Error> {
-        let (name, model) = request
-            .model
+        self.split(&request.model)
+    }
+
+    fn split<'a>(&'a self, model: &'a str) -> Result<(&'a Provider, &'a str), Error> {
+        let (name, model) = model
             .split_once(':')
             .filter(|(name, model)| !name.is_empty() && !model.is_empty())
-            .ok_or_else(|| Error::InvalidModel(request.model.clone()))?;
+            .ok_or_else(|| Error::InvalidModel(model.to_owned()))?;
         Ok((self.get(name)?, model))
     }
 
