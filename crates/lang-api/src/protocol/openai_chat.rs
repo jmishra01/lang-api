@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{Protocol, StreamDecoder, array, index, openai_rate_limit, string};
-use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Usage};
+use super::{Protocol, StreamDecoder, array, data_url, file_name, index, openai_rate_limit, string};
+use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage};
 
 const NAME: &str = "openai-chat";
 
@@ -295,15 +295,43 @@ fn encode_message(message: &Message, messages: &mut Vec<Value>) -> Result<(), Er
     }
     match message.role {
         Role::User => {
+            // What the user shows and says together is one message.
+            let mut content = Vec::new();
             for part in &message.content {
-                messages.push(match part {
-                    Part::Text(text) => json!({ "role": "user", "content": text }),
-                    Part::ToolResult { call_id, content, .. } => {
-                        json!({ "role": "tool", "tool_call_id": call_id, "content": content })
+                match part {
+                    Part::Text(text) => content.push(json!({ "type": "text", "text": text })),
+                    Part::Image(source) => {
+                        let url = match source {
+                            Source::Bytes { media_type, data } => data_url(media_type, data),
+                            Source::Url { url, .. } => url.clone(),
+                        };
+                        content.push(json!({ "type": "image_url", "image_url": { "url": url } }));
+                    }
+                    Part::File {
+                        source: Source::Bytes { media_type, data },
+                        name,
+                    } => content.push(json!({
+                        "type": "file",
+                        "file": {
+                            "filename": file_name(name.as_deref(), media_type),
+                            "file_data": data_url(media_type, data),
+                        },
+                    })),
+                    Part::File { .. } => {
+                        return Err(Error::Unsupported("a file URL in Chat Completions".to_owned()));
+                    }
+                    Part::ToolResult {
+                        call_id,
+                        content: result,
+                        ..
+                    } => {
+                        push_user(&mut content, messages);
+                        messages.push(json!({ "role": "tool", "tool_call_id": call_id, "content": result }));
                     }
                     Part::ToolCall { .. } => return Err(unsupported(message.role)),
-                });
+                }
             }
+            push_user(&mut content, messages);
         }
         // One turn is one message here, so the text and the calls are gathered.
         Role::Assistant => {
@@ -317,7 +345,9 @@ fn encode_message(message: &Message, messages: &mut Vec<Value>) -> Result<(), Er
                         "type": "function",
                         "function": { "name": name, "arguments": arguments },
                     })),
-                    Part::ToolResult { .. } => return Err(unsupported(message.role)),
+                    Part::Image(_) | Part::File { .. } | Part::ToolResult { .. } => {
+                        return Err(unsupported(message.role));
+                    }
                 }
             }
             if text.is_none() && calls.is_empty() {
@@ -331,6 +361,20 @@ fn encode_message(message: &Message, messages: &mut Vec<Value>) -> Result<(), Er
         }
     }
     Ok(())
+}
+
+/// Sends the gathered content, as plain text when that is all it is, which every server takes.
+fn push_user(content: &mut Vec<Value>, messages: &mut Vec<Value>) {
+    let content = match content.as_mut_slice() {
+        [] => return,
+        [only] if only["type"] == "text" => {
+            let text = only["text"].take();
+            content.clear();
+            text
+        }
+        _ => Value::Array(std::mem::take(content)),
+    };
+    messages.push(json!({ "role": "user", "content": content }));
 }
 
 fn unsupported(role: Role) -> Error {

@@ -18,7 +18,7 @@
 
 mod common;
 
-use lang_api::{Client, Event, FinishReason, Message, Part, Request, Response};
+use lang_api::{Client, Event, FinishReason, Message, Part, Request, Response, Role, Source};
 
 fn model(provider: &str, variable: &str, default: &str) -> String {
     let name = std::env::var(variable).unwrap_or_else(|_| default.to_owned());
@@ -73,6 +73,55 @@ async fn smoke(model: &str) {
         .message(Message::tool_result(id, "31 degrees Celsius"));
     let answer = client.send(&request).await.unwrap();
     assert!(answer.text().contains("31"), "{}", answer.text());
+}
+
+/// An image and a PDF, each with a question only its content answers.
+async fn media(model: &str) {
+    let client = Client::from_env();
+    let cases = [
+        (
+            Part::Image(Source::bytes("image/png", include_bytes!("media/red.png"))),
+            "What colour is this image? Answer with one word.",
+            "red",
+        ),
+        (
+            Part::File {
+                source: Source::bytes("application/pdf", include_bytes!("media/word.pdf")),
+                name: None,
+            },
+            "Which word is in this document? Answer with that word.",
+            "pineapple",
+        ),
+    ];
+    for (part, question, expected) in cases {
+        let message = Message::new(Role::User, vec![part, Part::Text(question.into())]);
+        let reply = client.send(&Request::new(model).message(message)).await.unwrap();
+        assert!(reply.text().to_lowercase().contains(expected), "{}", reply.text());
+    }
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_media() {
+    media(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_chat_media() {
+    media(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn anthropic_media() {
+    media(&model("anthropic", "ANTHROPIC_MODEL", "claude-haiku-5-5")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn gemini_media() {
+    media(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
 }
 
 #[tokio::test]

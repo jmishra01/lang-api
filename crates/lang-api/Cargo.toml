@@ -17,6 +17,7 @@ anthropic = []
 gemini = []
 
 [dependencies]
+base64.workspace = true
 httpdate.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true

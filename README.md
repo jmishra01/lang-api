@@ -32,6 +32,7 @@ async fn main() -> Result<(), lang_api::Error> {
 Change the model string to `openai:gpt-4o-mini` and the same program uses OpenAI, or to `gemini:<model>` for Gemini.
 
 - Streaming: `Client::stream` returns `Event`s; the last one, `Event::Done`, carries the same `Response` as `send`.
+- Images and files: add `Part::Image` or `Part::File` to a user message, from bytes or a URL.
 - Tools: add them with `Request::tool`, answer a call with `Message::tool_result`.
 - Failures: connection errors, 429 and 5xx are retried twice (`Client::max_retries`), each attempt limited to 10 minutes
   (`Client::timeout`). `Response` and `Error::Api` carry the provider's `RateLimit`.

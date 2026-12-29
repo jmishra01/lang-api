@@ -1,5 +1,5 @@
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
-use lang_api::{Error, Event, FinishReason, Message, Part, Request, Response, Tool, Usage};
+use lang_api::{Error, Event, FinishReason, Message, Part, Request, Response, Role, Source, Tool, Usage};
 use serde_json::{Value, json};
 
 fn weather_request() -> Request {
@@ -469,4 +469,116 @@ fn gemini_reports_blocks_and_failures() {
 
     let error = json!({ "event_type": "error", "error": { "code": "gateway_timeout" } });
     assert!(matches!(decode_stream(&Gemini, vec![error]), Err(Error::Api { .. })));
+}
+
+fn user_request(parts: Vec<Part>) -> Request {
+    Request::new("unused:model").message(Message::new(Role::User, parts))
+}
+
+fn file(source: Source, name: Option<&str>) -> Part {
+    Part::File {
+        source,
+        name: name.map(str::to_owned),
+    }
+}
+
+#[test]
+fn every_protocol_sends_an_image_and_a_file_beside_the_question() {
+    let request = user_request(vec![
+        Part::Image(Source::bytes("image/png", *b"png")),
+        file(Source::bytes("application/pdf", *b"pdf"), None),
+        Part::Text("What are these?".into()),
+    ]);
+
+    let body = OpenAi.encode("m", &request).unwrap();
+    assert_eq!(
+        body["input"],
+        json!([{ "role": "user", "content": [
+            { "type": "input_image", "image_url": "data:image/png;base64,cG5n" },
+            { "type": "input_file", "filename": "file.pdf", "file_data": "data:application/pdf;base64,cGRm" },
+            { "type": "input_text", "text": "What are these?" },
+        ] }])
+    );
+
+    let body = OpenAiChat::default().encode("m", &request).unwrap();
+    assert_eq!(
+        body["messages"],
+        json!([{ "role": "user", "content": [
+            { "type": "image_url", "image_url": { "url": "data:image/png;base64,cG5n" } },
+            { "type": "file", "file": { "filename": "file.pdf", "file_data": "data:application/pdf;base64,cGRm" } },
+            { "type": "text", "text": "What are these?" },
+        ] }])
+    );
+
+    let body = Anthropic.encode("m", &request).unwrap();
+    assert_eq!(
+        body["messages"][0]["content"],
+        json!([
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "cG5n" } },
+            { "type": "document", "source": { "type": "base64", "media_type": "application/pdf", "data": "cGRm" } },
+            { "type": "text", "text": "What are these?" },
+        ])
+    );
+
+    let body = Gemini.encode("m", &request).unwrap();
+    assert_eq!(
+        body["input"],
+        json!([{ "type": "user_input", "content": [
+            { "type": "image", "data": "cG5n", "mime_type": "image/png" },
+            { "type": "document", "data": "cGRm", "mime_type": "application/pdf" },
+            { "type": "text", "text": "What are these?" },
+        ] }])
+    );
+}
+
+#[test]
+fn urls_and_names_go_where_a_protocol_has_room_for_them() {
+    let image = user_request(vec![Part::Image(Source::url("https://example.com/a.png"))]);
+    let body = OpenAi.encode("m", &image).unwrap();
+    assert_eq!(body["input"][0]["content"][0]["image_url"], "https://example.com/a.png");
+    let body = Gemini.encode("m", &image).unwrap();
+    assert_eq!(body["input"][0]["content"][0]["uri"], "https://example.com/a.png");
+
+    let linked = user_request(vec![file(Source::url("https://example.com/a.pdf"), None)]);
+    let body = OpenAi.encode("m", &linked).unwrap();
+    assert_eq!(body["input"][0]["content"][0]["file_url"], "https://example.com/a.pdf");
+    let body = Anthropic.encode("m", &linked).unwrap();
+    assert_eq!(body["messages"][0]["content"][0]["source"]["type"], "url");
+
+    let notes = user_request(vec![file(Source::bytes("text/markdown", *b"# Hi"), Some("notes.md"))]);
+    let body = Anthropic.encode("m", &notes).unwrap();
+    assert_eq!(body["messages"][0]["content"][0]["title"], "notes.md");
+    assert_eq!(
+        body["messages"][0]["content"][0]["source"],
+        json!({ "type": "text", "media_type": "text/plain", "data": "# Hi" })
+    );
+}
+
+#[test]
+fn media_a_protocol_cannot_express_is_an_error() {
+    let linked = user_request(vec![file(Source::url("https://example.com/a.pdf"), None)]);
+    let named_link = user_request(vec![file(Source::url("https://example.com/a.pdf"), Some("a.pdf"))]);
+    let named = user_request(vec![file(Source::bytes("application/pdf", *b"pdf"), Some("a.pdf"))]);
+    let sheet = user_request(vec![file(Source::bytes("application/vnd.ms-excel", *b"x"), None)]);
+    let from_assistant = Request::new("unused:model").message(Message::new(
+        Role::Assistant,
+        vec![Part::Image(Source::url("https://example.com/a.png"))],
+    ));
+
+    let unsupported = |protocol: &dyn Protocol, request: &Request| {
+        assert!(matches!(protocol.encode("m", request), Err(Error::Unsupported(_))));
+    };
+    unsupported(&OpenAiChat::default(), &linked);
+    unsupported(&OpenAi, &named_link);
+    unsupported(&Gemini, &named);
+    unsupported(&Anthropic, &sheet);
+    for protocol in [&OpenAi as &dyn Protocol, &OpenAiChat::default(), &Anthropic, &Gemini] {
+        unsupported(protocol, &from_assistant);
+    }
+}
+
+#[test]
+fn debug_output_leaves_out_the_data() {
+    let source = Source::bytes("image/png", vec![7; 1000]);
+    assert_eq!(format!("{source:?}"), r#"Bytes { media_type: "image/png", len: 1000 }"#);
 }

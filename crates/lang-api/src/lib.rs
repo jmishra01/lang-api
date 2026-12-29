@@ -14,6 +14,16 @@
 //! # }
 //! ```
 //!
+//! A user message can also carry images and files:
+//!
+//! ```
+//! use lang_api::{Message, Part, Request, Role, Source};
+//!
+//! let picture = Part::Image(Source::url("https://example.com/cat.png"));
+//! let question = Part::Text("What is this?".into());
+//! let request = Request::new("openai:gpt-4o-mini").message(Message::new(Role::User, vec![picture, question]));
+//! ```
+//!
 //! [`Client::stream`] returns the same reply as [`Event`]s while it is generated.
 //!
 //! Failed requests are retried; see [`Client::max_retries`] and [`Client::timeout`].
@@ -31,4 +41,4 @@ mod types;
 pub use client::Client;
 pub use error::Error;
 pub use stream::{Event, EventStream};
-pub use types::{FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Tool, Usage};
+pub use types::{FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Tool, Usage};
