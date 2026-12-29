@@ -141,9 +141,9 @@ impl Protocol for Anthropic {
     }
 
     fn decode(&self, body: Value) -> Result<Response, Error> {
-        let blocks = array(&body, "content")?;
+        let blocks = answered(array(&body, "content")?);
         let mut content = Vec::new();
-        for block in blocks {
+        for block in &blocks {
             match block["type"].as_str() {
                 Some("text") => content.push(Part::Text(string(block, "text")?)),
                 Some("tool_use") => content.push(Part::ToolCall {
@@ -175,7 +175,7 @@ impl Protocol for Anthropic {
                 content,
                 replay: Some(Replay {
                     protocol: NAME,
-                    items: blocks.clone(),
+                    items: blocks,
                 }),
             },
             finish,
@@ -188,6 +188,33 @@ impl Protocol for Anthropic {
             raw: body,
         })
     }
+}
+
+/// Leaves out what a model that declined was in the middle of, ahead of the block where another
+/// took over: its thinking and calls must not be acted on or sent back. Its text stays, as do
+/// server tool calls that got their result.
+fn answered(blocks: &[Value]) -> Vec<Value> {
+    let Some(taken_over) = blocks.iter().rposition(|block| block["type"] == "fallback") else {
+        return blocks.to_vec();
+    };
+    let before = &blocks[..taken_over];
+    let finished = |id: &Value| {
+        !id.is_null()
+            && before
+                .iter()
+                .any(|block| block["type"] == "server_tool_use" && block["id"] == *id)
+            && before.iter().any(|block| block["tool_use_id"] == *id)
+    };
+    before
+        .iter()
+        .filter(|block| match block["type"].as_str() {
+            Some("text" | "fallback") => true,
+            Some("server_tool_use") => finished(&block["id"]),
+            _ => finished(&block["tool_use_id"]),
+        })
+        .chain(&blocks[taken_over..])
+        .cloned()
+        .collect()
 }
 
 /// Rebuilds the message from its events, then decodes it like a non-streamed one.

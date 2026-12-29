@@ -12,7 +12,9 @@ use crate::{Error, RateLimit, Response};
 pub enum Event {
     /// More reply text.
     Text(String),
-    /// The model began a tool call. `index` ties it to its arguments.
+    /// The model began a tool call. `index` ties it to its arguments. Run only the calls that
+    /// [`Event::Done`] lists: with a [`Fallback`](crate::Fallback), a model that declines partway
+    /// may have begun one that the reply then leaves out.
     ToolCallStart { index: usize, id: String, name: String },
     /// More of a tool call's JSON arguments.
     ToolCallArguments { index: usize, delta: String },

@@ -12,7 +12,8 @@
 - `Request::schema` asks for JSON that follows a schema.
 - `Client::extract` reads a reply into your own type, behind the `schemars` feature.
 - **Breaking:** `Error` has a new variant, `Extract`.
-- `Request::fallback` asks Anthropic for another model on a refusal.
+- `Request::fallback` asks Anthropic for another model on a refusal. Thinking and tool calls of the
+  model that declined are left out of the reply.
 - `ServerProtocol`: `OpenAiChat` can decode requests and encode replies and streams.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
