@@ -736,3 +736,38 @@ fn a_streamed_fallback_names_the_model_that_answered() {
     assert_eq!(body["messages"][1]["content"][0], fallback);
     assert!(!Anthropic.body_headers(&body).is_empty());
 }
+
+#[test]
+fn what_a_declining_model_left_half_done_is_dropped() {
+    let fallback = json!({ "type": "fallback", "from": { "model": "a" }, "to": { "model": "b" } });
+    let search = json!({ "type": "server_tool_use", "id": "s1", "name": "web_search", "input": {} });
+    let found = json!({ "type": "web_search_tool_result", "tool_use_id": "s1", "content": [] });
+    let text = json!({ "type": "text", "text": "Let me. " });
+    let thinking = json!({ "type": "thinking", "thinking": "", "signature": "sig" });
+    let call = json!({ "type": "tool_use", "id": "t2", "name": "weather", "input": {} });
+    let response = Anthropic
+        .decode(json!({
+            "id": "msg_1", "model": "b", "stop_reason": "tool_use", "usage": {},
+            "content": [
+                thinking,
+                text,
+                search,
+                found,
+                { "type": "server_tool_use", "id": "s2", "name": "web_search", "input": {} },
+                { "type": "tool_use", "id": "t1", "name": "weather", "input": {} },
+                fallback,
+                thinking,
+                call,
+            ]
+        }))
+        .unwrap();
+
+    assert!(matches!(
+        &response.message.content[..],
+        [Part::Text(_), Part::ToolCall { id, .. }] if id == "t2"
+    ));
+    let replay = response.message.replay.unwrap();
+    assert_eq!(replay.items, [text, search, found, fallback, thinking, call]);
+    // Nothing is lost from the reply as received.
+    assert_eq!(response.raw["content"].as_array().unwrap().len(), 9);
+}
