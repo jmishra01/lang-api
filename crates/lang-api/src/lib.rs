@@ -41,4 +41,6 @@ mod types;
 pub use client::Client;
 pub use error::Error;
 pub use stream::{Event, EventStream};
-pub use types::{Effort, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Tool, Usage};
+pub use types::{
+    Cache, Effort, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Tool, Usage,
+};

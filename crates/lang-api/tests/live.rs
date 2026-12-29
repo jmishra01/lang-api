@@ -18,7 +18,7 @@
 
 mod common;
 
-use lang_api::{Client, Effort, Event, FinishReason, Message, Part, Request, Response, Role, Source};
+use lang_api::{Cache, Client, Effort, Event, FinishReason, Message, Part, Request, Response, Role, Source};
 
 fn model(provider: &str, variable: &str, default: &str) -> String {
     let name = std::env::var(variable).unwrap_or_else(|_| default.to_owned());
@@ -178,4 +178,27 @@ async fn anthropic_reasoning() {
 #[ignore = "calls the real API"]
 async fn gemini_reasoning() {
     reasoning(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
+}
+
+/// A long system prompt written by one request is read by another that asks something else.
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn anthropic_caching() {
+    let client = Client::from_env();
+    let model = model("anthropic", "ANTHROPIC_MODEL", "claude-haiku-5-5");
+    // Longer than the minimum of any current model.
+    let system = "You answer in one word. ".repeat(1000);
+    let ask = |question: &str| Request::new(&model).system(&system).user(question).cache(Cache::On);
+
+    client.send(&ask("Say yes.")).await.unwrap();
+    let second = client.send(&ask("Say no.")).await.unwrap();
+
+    assert!(second.usage.cached_input_tokens > 0, "{:?}", second.usage);
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn gemini_caching_off() {
+    let request = common::text(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).cache(Cache::Off);
+    Client::from_env().send(&request).await.unwrap();
 }

@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::{Protocol, StreamDecoder, array, data_url, file_name, index, openai_effort, openai_rate_limit, string};
-use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage};
+use crate::{
+    Cache, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
+};
 
 const NAME: &str = "openai-chat";
 
@@ -41,6 +43,12 @@ impl Protocol for OpenAiChat {
     }
 
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error> {
+        // Caching is automatic, so only the other choices are a problem.
+        match request.cache {
+            None | Some(Cache::On) => {}
+            Some(Cache::Off) => return Err(Error::Unsupported("turning prompt caching off".to_owned())),
+            Some(Cache::Hour) => return Err(Error::Unsupported("a one hour prompt cache".to_owned())),
+        }
         let mut messages = Vec::new();
         if let Some(system) = &request.system {
             messages.push(json!({ "role": "system", "content": system }));

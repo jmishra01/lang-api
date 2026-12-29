@@ -1,5 +1,7 @@
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
-use lang_api::{Effort, Error, Event, FinishReason, Message, Part, Request, Response, Role, Source, Tool, Usage};
+use lang_api::{
+    Cache, Effort, Error, Event, FinishReason, Message, Part, Request, Response, Role, Source, Tool, Usage,
+};
 use serde_json::{Value, json};
 
 fn weather_request() -> Request {
@@ -622,5 +624,47 @@ fn an_effort_a_protocol_lacks_is_an_error() {
     for (protocol, effort) in cases {
         let result = protocol.encode("m", &weather_request().effort(effort));
         assert!(matches!(result, Err(Error::Unsupported(_))), "{effort:?}");
+    }
+}
+
+#[test]
+fn anthropic_marks_what_to_cache() {
+    let body = Anthropic.encode("m", &weather_request().cache(Cache::On)).unwrap();
+    assert_eq!(body["cache_control"], json!({ "type": "ephemeral" }));
+    assert_eq!(
+        body["system"],
+        json!([{ "type": "text", "text": "Be brief.", "cache_control": { "type": "ephemeral" } }])
+    );
+
+    let body = Anthropic.encode("m", &weather_request().cache(Cache::Hour)).unwrap();
+    assert_eq!(body["cache_control"]["ttl"], "1h");
+    assert_eq!(body["system"][0]["cache_control"]["ttl"], "1h");
+
+    for request in [weather_request(), weather_request().cache(Cache::Off)] {
+        let body = Anthropic.encode("m", &request).unwrap();
+        assert!(body.get("cache_control").is_none());
+        assert_eq!(body["system"], "Be brief.");
+    }
+}
+
+#[test]
+fn automatic_caches_take_only_what_they_can_express() {
+    let plain = weather_request();
+    let on = weather_request().cache(Cache::On);
+    for protocol in [&OpenAi as &dyn Protocol, &OpenAiChat::default(), &Gemini] {
+        assert_eq!(
+            protocol.encode("m", &on).unwrap(),
+            protocol.encode("m", &plain).unwrap()
+        );
+        let hour = protocol.encode("m", &weather_request().cache(Cache::Hour));
+        assert!(matches!(hour, Err(Error::Unsupported(_))));
+    }
+    let off = weather_request().cache(Cache::Off);
+    assert_eq!(
+        Gemini.encode("m", &off).unwrap()["cache_control"],
+        json!({ "mode": "off" })
+    );
+    for protocol in [&OpenAi as &dyn Protocol, &OpenAiChat::default()] {
+        assert!(matches!(protocol.encode("m", &off), Err(Error::Unsupported(_))));
     }
 }
