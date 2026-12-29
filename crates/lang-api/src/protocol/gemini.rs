@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::{Protocol, StreamDecoder, array, index, string};
-use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Usage};
+use super::{Protocol, StreamDecoder, array, base64, index, string};
+use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage};
 
 const NAME: &str = "gemini-interactions";
 
@@ -312,7 +312,7 @@ fn encode_message(message: &Message, calls: &BTreeMap<&str, &str>, steps: &mut V
         Role::User => "user_input",
         Role::Assistant => "model_output",
     };
-    // Text next to each other shares a step; calls and results are steps of their own.
+    // Content next to each other shares a step; calls and results are steps of their own.
     let mut text = Vec::new();
     let flush = |text: &mut Vec<Value>, steps: &mut Vec<Value>| {
         if !text.is_empty() {
@@ -325,6 +325,15 @@ fn encode_message(message: &Message, calls: &BTreeMap<&str, &str>, steps: &mut V
                 text.push(json!({ "type": "text", "text": piece }));
                 continue;
             }
+            (Role::User, Part::Image(source)) => {
+                text.push(encode_media("image", source));
+                continue;
+            }
+            (Role::User, Part::File { source, name: None }) => {
+                text.push(encode_media("document", source));
+                continue;
+            }
+            (Role::User, Part::File { .. }) => return Err(Error::Unsupported("a file name".to_owned())),
             (Role::Assistant, Part::ToolCall { id, name, arguments }) => {
                 let arguments: Value = serde_json::from_str(arguments)
                     .map_err(|error| Error::Unsupported(format!("tool arguments that are not JSON: {error}")))?;
@@ -356,4 +365,19 @@ fn encode_message(message: &Message, calls: &BTreeMap<&str, &str>, steps: &mut V
     }
     flush(&mut text, steps);
     Ok(())
+}
+
+fn encode_media(kind: &str, source: &Source) -> Value {
+    match source {
+        Source::Bytes { media_type, data } => {
+            json!({ "type": kind, "data": base64(data), "mime_type": media_type })
+        }
+        Source::Url { url, media_type } => {
+            let mut block = json!({ "type": kind, "uri": url });
+            if let Some(media_type) = media_type {
+                block["mime_type"] = json!(media_type);
+            }
+            block
+        }
+    }
 }

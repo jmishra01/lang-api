@@ -1,3 +1,4 @@
+use std::fmt;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -106,12 +107,72 @@ pub enum Part {
         /// JSON text. It can be incomplete if the reply was cut off.
         arguments: String,
     },
+    /// An image for the model to see. Only user messages can carry one.
+    Image(Source),
+    /// A document, such as a PDF. Only user messages can carry one. Which types are read, and
+    /// whether a URL works, depends on the provider.
+    File {
+        source: Source,
+        /// What to call it. Gemini has no field for this, nor OpenAI Responses for a URL.
+        name: Option<String>,
+    },
     ToolResult {
         call_id: String,
         content: String,
         /// OpenAI has no field for this, so there the content has to say that the call failed.
         is_error: bool,
     },
+}
+
+/// Where the content of a [`Part::Image`] or [`Part::File`] comes from.
+#[derive(Clone, PartialEq)]
+pub enum Source {
+    /// The content itself. It is sent with the request, again on every turn.
+    Bytes {
+        /// For example `image/png` or `application/pdf`.
+        media_type: String,
+        data: Vec<u8>,
+    },
+    /// An address the provider fetches.
+    Url {
+        url: String,
+        /// Only Gemini takes this; the others work it out from the reply to the fetch.
+        media_type: Option<String>,
+    },
+}
+
+impl Source {
+    pub fn bytes(media_type: impl Into<String>, data: impl Into<Vec<u8>>) -> Self {
+        Self::Bytes {
+            media_type: media_type.into(),
+            data: data.into(),
+        }
+    }
+
+    pub fn url(url: impl Into<String>) -> Self {
+        Self::Url {
+            url: url.into(),
+            media_type: None,
+        }
+    }
+}
+
+/// Shows the size of the data, not the data, which can run to megabytes.
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bytes { media_type, data } => f
+                .debug_struct("Bytes")
+                .field("media_type", media_type)
+                .field("len", &data.len())
+                .finish(),
+            Self::Url { url, media_type } => f
+                .debug_struct("Url")
+                .field("url", url)
+                .field("media_type", media_type)
+                .finish(),
+        }
+    }
 }
 
 /// A function the model may call.

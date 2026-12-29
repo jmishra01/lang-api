@@ -109,3 +109,25 @@ fn array<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, Error> {
         .as_array()
         .ok_or_else(|| Error::Decode(format!("missing array field {key:?}")))
 }
+
+#[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
+fn base64(data: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
+
+/// The form OpenAI takes content in.
+#[cfg(feature = "openai")]
+fn data_url(media_type: &str, data: &[u8]) -> String {
+    format!("data:{media_type};base64,{}", base64(data))
+}
+
+/// OpenAI wants a name with a file's data.
+#[cfg(feature = "openai")]
+fn file_name(name: Option<&str>, media_type: &str) -> String {
+    let extension = match media_type {
+        "application/pdf" => "pdf",
+        _ => "txt",
+    };
+    name.map_or_else(|| format!("file.{extension}"), str::to_owned)
+}

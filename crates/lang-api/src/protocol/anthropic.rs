@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::{Protocol, StreamDecoder, array, index, string};
-use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Usage};
+use super::{Protocol, StreamDecoder, array, base64, index, string};
+use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage};
 
 const NAME: &str = "anthropic-messages";
 
@@ -308,6 +308,14 @@ fn encode_message(message: &Message) -> Result<Value, Error> {
                         .map_err(|error| Error::Unsupported(format!("tool arguments that are not JSON: {error}")))?;
                     json!({ "type": "tool_use", "id": id, "name": name, "input": input })
                 }
+                (Role::User, Part::Image(source)) => json!({ "type": "image", "source": encode_source(source) }),
+                (Role::User, Part::File { source, name }) => {
+                    let mut block = json!({ "type": "document", "source": encode_document(source)? });
+                    if let Some(name) = name {
+                        block["title"] = json!(name);
+                    }
+                    block
+                }
                 (
                     Role::User,
                     Part::ToolResult {
@@ -326,4 +334,30 @@ fn encode_message(message: &Message) -> Result<Value, Error> {
         })
         .collect::<Result<Vec<_>, Error>>()?;
     Ok(json!({ "role": role, "content": content }))
+}
+
+fn encode_source(source: &Source) -> Value {
+    match source {
+        Source::Bytes { media_type, data } => {
+            json!({ "type": "base64", "media_type": media_type, "data": base64(data) })
+        }
+        Source::Url { url, .. } => json!({ "type": "url", "url": url }),
+    }
+}
+
+/// Documents are PDFs, or text, which is sent as it is.
+fn encode_document(source: &Source) -> Result<Value, Error> {
+    let media_type = match source {
+        Source::Bytes { media_type, .. } => Some(media_type.as_str()),
+        Source::Url { media_type, .. } => media_type.as_deref(),
+    };
+    match (source, media_type) {
+        (_, None | Some("application/pdf")) => Ok(encode_source(source)),
+        (Source::Bytes { data, .. }, Some(text)) if text.starts_with("text/") => {
+            let data = std::str::from_utf8(data)
+                .map_err(|_| Error::Unsupported("a text file that is not UTF-8".to_owned()))?;
+            Ok(json!({ "type": "text", "media_type": "text/plain", "data": data }))
+        }
+        (_, Some(other)) => Err(Error::Unsupported(format!("a {other} document"))),
+    }
 }

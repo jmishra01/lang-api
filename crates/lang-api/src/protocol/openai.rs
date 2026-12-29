@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use super::{Protocol, StreamDecoder, array, index, openai_rate_limit, string};
-use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Usage};
+use super::{Protocol, StreamDecoder, array, data_url, file_name, index, openai_rate_limit, string};
+use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage};
 
 const NAME: &str = "openai-responses";
 
@@ -181,10 +181,38 @@ fn encode_message(message: &Message, input: &mut Vec<Value>) -> Result<(), Error
         input.extend(replay.items.iter().cloned());
         return Ok(());
     }
+    // What the user shows and says together is one item.
+    let mut content = Vec::new();
+    let flush = |content: &mut Vec<Value>, input: &mut Vec<Value>| {
+        if !content.is_empty() {
+            input.push(json!({ "role": "user", "content": std::mem::take(content) }));
+        }
+    };
     for part in &message.content {
-        input.push(match (message.role, part) {
+        let item = match (message.role, part) {
             (Role::User, Part::Text(text)) => {
-                json!({ "role": "user", "content": [{ "type": "input_text", "text": text }] })
+                content.push(json!({ "type": "input_text", "text": text }));
+                continue;
+            }
+            (Role::User, Part::Image(source)) => {
+                let url = match source {
+                    Source::Bytes { media_type, data } => data_url(media_type, data),
+                    Source::Url { url, .. } => url.clone(),
+                };
+                content.push(json!({ "type": "input_image", "image_url": url }));
+                continue;
+            }
+            (Role::User, Part::File { source, name }) => {
+                content.push(match source {
+                    Source::Bytes { media_type, data } => json!({
+                        "type": "input_file",
+                        "filename": file_name(name.as_deref(), media_type),
+                        "file_data": data_url(media_type, data),
+                    }),
+                    Source::Url { url, .. } if name.is_none() => json!({ "type": "input_file", "file_url": url }),
+                    Source::Url { .. } => return Err(Error::Unsupported("a name for a file URL".to_owned())),
+                });
+                continue;
             }
             (Role::Assistant, Part::Text(text)) => json!({ "role": "assistant", "content": text }),
             (Role::Assistant, Part::ToolCall { id, name, arguments }) => {
@@ -194,7 +222,10 @@ fn encode_message(message: &Message, input: &mut Vec<Value>) -> Result<(), Error
                 json!({ "type": "function_call_output", "call_id": call_id, "output": content })
             }
             (role, _) => return Err(Error::Unsupported(format!("that content in a {role:?} message"))),
-        });
+        };
+        flush(&mut content, input);
+        input.push(item);
     }
+    flush(&mut content, input);
     Ok(())
 }
