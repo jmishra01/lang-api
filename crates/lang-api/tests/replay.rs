@@ -1,6 +1,6 @@
 //! Runs the client against replies recorded from the real APIs by `record.rs`.
 
-#![cfg(all(feature = "openai", feature = "anthropic"))]
+#![cfg(all(feature = "openai", feature = "anthropic", feature = "gemini"))]
 
 mod common;
 #[path = "common/server.rs"]
@@ -9,7 +9,7 @@ mod server;
 use std::fs;
 use std::path::Path;
 
-use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat, Protocol};
+use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
 use lang_api::{Client, Event, FinishReason, Part, Response};
 
 fn recording(provider: &str, file: &str) -> String {
@@ -30,6 +30,10 @@ fn client(provider: &str, protocol: impl Protocol + 'static, file: &str) -> Clie
 
 fn check_common(response: &Response) {
     assert!(response.usage.input_tokens > 0 && response.usage.output_tokens > 0);
+    // Gemini sends no rate-limit headers.
+    if response.raw["object"] == "interaction" {
+        return;
+    }
     let limit = response.rate_limit;
     assert!(
         limit.requests_limit.is_some() && limit.requests_remaining.is_some(),
@@ -110,4 +114,10 @@ async fn openai_chat() {
 #[ignore = "not recorded yet; see record.rs"]
 async fn anthropic() {
     replay("anthropic", Anthropic).await;
+}
+
+#[tokio::test]
+#[ignore = "not recorded yet; see record.rs"]
+async fn gemini() {
+    replay("gemini", Gemini).await;
 }

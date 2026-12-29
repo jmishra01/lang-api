@@ -2,7 +2,7 @@
 name = "lang-api"
 description = "One API for many LLM providers (early release)"
 readme = "../../README.md"
-keywords = ["llm", "ai", "openai", "anthropic", "api"]
+keywords = ["llm", "ai", "openai", "anthropic", "gemini"]
 categories = ["api-bindings"]
 version.workspace = true
 edition.workspace = true
@@ -11,9 +11,10 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["openai", "anthropic"]
+default = ["openai", "anthropic", "gemini"]
 openai = []
 anthropic = []
+gemini = []
 
 [dependencies]
 httpdate.workspace = true

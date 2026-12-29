@@ -2,7 +2,7 @@
 
 One API for many LLM providers, with a gateway and agents to follow. Written in Rust.
 
-**Status: early.** OpenAI (Responses and Chat Completions APIs) and Anthropic (Messages API) work for text and tool calls, streamed or not.
+**Status: early.** OpenAI (Responses and Chat Completions APIs), Anthropic (Messages API) and Gemini (Interactions API) work for text and tool calls, streamed or not.
 Everything else is in the [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
 This page describes the main branch (0.2, unreleased); 0.1.0 on crates.io has a different, OpenAI-only API.
 
@@ -19,7 +19,7 @@ use lang_api::{Client, Request};
 
 #[tokio::main]
 async fn main() -> Result<(), lang_api::Error> {
-    // Uses whichever of OPENAI_API_KEY and ANTHROPIC_API_KEY is set.
+    // Uses whichever of OPENAI_API_KEY, ANTHROPIC_API_KEY and GEMINI_API_KEY is set.
     let client = Client::from_env();
     let response = client
         .send(&Request::new("anthropic:claude-opus-5-6").user("Write a short bedtime story"))
@@ -29,7 +29,7 @@ async fn main() -> Result<(), lang_api::Error> {
 }
 ```
 
-Change the model string to `openai:gpt-4o-mini` and the same program uses OpenAI.
+Change the model string to `openai:gpt-4o-mini` and the same program uses OpenAI, or to `gemini:<model>` for Gemini.
 
 - Streaming: `Client::stream` returns `Event`s; the last one, `Event::Done`, carries the same `Response` as `send`.
 - Tools: add them with `Request::tool`, answer a call with `Message::tool_result`.
@@ -69,7 +69,7 @@ cargo run -p lang-api-cli -- models openai
 
 ## Testing
 
-`cargo test` runs offline, against replies recorded from the real APIs. To check the APIs themselves
+`cargo test` runs offline, against replies recorded from the real OpenAI APIs and hand-written ones for the rest. To check the APIs themselves
 (this costs a little and needs the provider's key):
 
 ```bash

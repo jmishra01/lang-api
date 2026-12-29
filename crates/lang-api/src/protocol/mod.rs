@@ -6,6 +6,8 @@ use crate::{Error, Event, RateLimit, Request, Response};
 
 #[cfg(feature = "anthropic")]
 mod anthropic;
+#[cfg(feature = "gemini")]
+mod gemini;
 #[cfg(feature = "openai")]
 mod openai;
 #[cfg(feature = "openai")]
@@ -13,6 +15,8 @@ mod openai_chat;
 
 #[cfg(feature = "anthropic")]
 pub use anthropic::Anthropic;
+#[cfg(feature = "gemini")]
+pub use gemini::Gemini;
 #[cfg(feature = "openai")]
 pub use openai::OpenAi;
 #[cfg(feature = "openai")]
@@ -27,9 +31,14 @@ pub trait Protocol: Send + Sync {
     /// Path of the generation endpoint, relative to the base URL.
     fn path(&self) -> &'static str;
 
-    /// Fixed headers. The client adds the API key as a bearer token.
+    /// Fixed headers. The client adds the API key, as [`Protocol::api_key_header`] says.
     fn headers(&self) -> &'static [(&'static str, &'static str)] {
         &[]
+    }
+
+    /// The header that takes the API key as it is, for providers that do not use a bearer token.
+    fn api_key_header(&self) -> Option<&'static str> {
+        None
     }
 
     /// Reads the provider's rate-limit headers. `header` returns one as a number.
@@ -78,7 +87,7 @@ fn openai_rate_limit(header: &dyn Fn(&str) -> Option<u64>) -> RateLimit {
     }
 }
 
-#[cfg(any(feature = "openai", feature = "anthropic"))]
+#[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
 fn index(value: &Value, key: &str) -> Result<usize, Error> {
     value[key]
         .as_u64()
@@ -86,7 +95,7 @@ fn index(value: &Value, key: &str) -> Result<usize, Error> {
         .ok_or_else(|| Error::Decode(format!("missing number field {key:?}")))
 }
 
-#[cfg(any(feature = "openai", feature = "anthropic"))]
+#[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
 fn string(value: &Value, key: &str) -> Result<String, Error> {
     value[key]
         .as_str()
@@ -94,7 +103,7 @@ fn string(value: &Value, key: &str) -> Result<String, Error> {
         .ok_or_else(|| Error::Decode(format!("missing string field {key:?}")))
 }
 
-#[cfg(any(feature = "openai", feature = "anthropic"))]
+#[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
 fn array<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, Error> {
     value[key]
         .as_array()

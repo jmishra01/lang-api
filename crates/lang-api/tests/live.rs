@@ -4,8 +4,8 @@
 //! cargo test -p lang-api --test live openai -- --ignored
 //! ```
 //!
-//! They need `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. `OPENAI_MODEL` and `ANTHROPIC_MODEL` pick
-//! another model.
+//! They need `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`. `OPENAI_MODEL`,
+//! `ANTHROPIC_MODEL` and `GEMINI_MODEL` pick another model.
 //!
 //! `openai_chat` runs against OpenAI, or against the server at `OPENAI_CHAT_BASE_URL`:
 //!
@@ -14,7 +14,7 @@
 //!     cargo test -p lang-api --test live openai_chat -- --ignored
 //! ```
 
-#![cfg(all(feature = "openai", feature = "anthropic"))]
+#![cfg(all(feature = "openai", feature = "anthropic", feature = "gemini"))]
 
 mod common;
 
@@ -46,8 +46,8 @@ async fn smoke(model: &str) {
     assert_eq!(whole.finish, FinishReason::Stop);
     assert!(whole.text().to_lowercase().contains("pong"), "{}", whole.text());
     assert!(whole.usage.input_tokens > 0 && whole.usage.output_tokens > 0);
-    // Other servers need not send rate-limit headers.
-    if std::env::var("OPENAI_CHAT_BASE_URL").is_err() {
+    // Gemini sends no rate-limit headers, and other servers need not.
+    if !model.starts_with("gemini:") && std::env::var("OPENAI_CHAT_BASE_URL").is_err() {
         assert!(whole.rate_limit.requests_remaining.is_some(), "{:?}", whole.rate_limit);
     }
 
@@ -91,4 +91,10 @@ async fn openai_chat() {
 #[ignore = "calls the real API"]
 async fn anthropic() {
     smoke(&model("anthropic", "ANTHROPIC_MODEL", "claude-haiku-5-5")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn gemini() {
+    smoke(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
 }

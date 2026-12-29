@@ -5,7 +5,7 @@ use serde_json::json;
 
 pub fn text(model: &str) -> Request {
     let mut request = Request::new(model).user("Reply with the single word: pong");
-    request.max_output_tokens = Some(100);
+    request.max_output_tokens = Some(1000);
     request
 }
 
@@ -21,6 +21,6 @@ pub fn tool(model: &str) -> Request {
                 "required": ["city"]
             }),
         });
-    request.max_output_tokens = Some(100);
+    request.max_output_tokens = Some(1000);
     request
 }
