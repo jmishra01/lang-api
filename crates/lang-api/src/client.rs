@@ -3,16 +3,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::RequestBuilder;
+use reqwest::header::HeaderMap;
 use serde_json::Value;
 
 use crate::protocol::Protocol;
-use crate::{Error, EventStream, Request, Response};
+use crate::retry;
+use crate::{Error, EventStream, RateLimit, Request, Response};
 
 /// Routes each request to the provider named in its model string.
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
     providers: HashMap<String, Provider>,
+    timeout: Duration,
+    max_retries: u32,
 }
 
 #[derive(Clone)]
@@ -22,8 +26,8 @@ struct Provider {
     base_url: String,
 }
 
-/// Longest wait for a whole reply, or for the next piece of a streamed one.
 const TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_RETRIES: u32 = 2;
 
 impl Default for Client {
     fn default() -> Self {
@@ -38,14 +42,36 @@ impl Client {
     ///
     /// If the HTTP client cannot be set up, as `reqwest::Client::new` does.
     pub fn new() -> Self {
-        let http = reqwest::Client::builder()
-            .read_timeout(TIMEOUT)
-            .build()
-            .expect("HTTP client setup");
         Self {
-            http,
+            http: http(TIMEOUT),
             providers: HashMap::new(),
+            timeout: TIMEOUT,
+            max_retries: MAX_RETRIES,
         }
+    }
+
+    /// Longest wait for each attempt at a whole reply, or for the next piece of a streamed one.
+    /// The default is 10 minutes.
+    ///
+    /// # Panics
+    ///
+    /// As [`Client::new`] does.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.http = http(timeout);
+        self.timeout = timeout;
+        self
+    }
+
+    /// How many times to try again after a failure that is likely to pass: a failed connection,
+    /// or status 408, 409, 429 or 5xx. The default is 2; 0 turns retries off.
+    ///
+    /// The wait is what the provider asks for, or an exponential backoff if it does not say.
+    /// An error asking for more than a minute is returned at once, with the wait in its
+    /// [`RateLimit`]. A timeout is not retried, since the provider may still be working on the
+    /// request, and neither is a stream that has started.
+    pub fn max_retries(mut self, max_retries: u32) -> Self {
+        self.max_retries = max_retries;
+        self
     }
 
     /// Adds `openai` and `anthropic` for whichever of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` is set.
@@ -95,8 +121,11 @@ impl Client {
     pub async fn send(&self, request: &Request) -> Result<Response, Error> {
         let (provider, model) = self.route(request)?;
         let body = provider.protocol.encode(model, request)?;
-        let reply = self.call(provider, self.post(provider, &body).timeout(TIMEOUT)).await?;
-        provider.protocol.decode(reply.json().await?)
+        let request = self.post(provider, &body).timeout(self.timeout);
+        let (reply, rate_limit) = self.call(provider, request).await?;
+        let mut response = provider.protocol.decode(reply.json().await?)?;
+        response.rate_limit = rate_limit;
+        Ok(response)
     }
 
     /// Sends a request and returns the reply as it is generated.
@@ -104,8 +133,9 @@ impl Client {
         let (provider, model) = self.route(request)?;
         let body = provider.protocol.encode_stream(model, request)?;
         // No overall timeout: a long reply is fine as long as it keeps arriving.
-        let reply = self.call(provider, self.post(provider, &body)).await?;
-        Ok(EventStream::new(reply, provider.protocol.stream_decoder()))
+        let (reply, rate_limit) = self.call(provider, self.post(provider, &body)).await?;
+        let decoder = provider.protocol.stream_decoder();
+        Ok(EventStream::new(reply, decoder, rate_limit))
     }
 
     fn route<'a>(&'a self, request: &'a Request) -> Result<(&'a Provider, &'a str), Error> {
@@ -126,7 +156,7 @@ impl Client {
     pub async fn list_models(&self, provider: &str) -> Result<Value, Error> {
         let provider = self.get(provider)?;
         let url = format!("{}/models", provider.base_url);
-        let reply = self.call(provider, self.http.get(url).timeout(TIMEOUT)).await?;
+        let (reply, _) = self.call(provider, self.http.get(url).timeout(self.timeout)).await?;
         Ok(reply.json().await?)
     }
 
@@ -136,20 +166,67 @@ impl Client {
             .ok_or_else(|| Error::UnknownProvider(name.to_owned()))
     }
 
-    async fn call(&self, provider: &Provider, mut request: RequestBuilder) -> Result<reqwest::Response, Error> {
+    /// Sends a request, retrying as [`Client::max_retries`] describes.
+    async fn call(
+        &self,
+        provider: &Provider,
+        mut request: RequestBuilder,
+    ) -> Result<(reqwest::Response, RateLimit), Error> {
         for (name, value) in provider.protocol.headers() {
             request = request.header(*name, *value);
         }
-        let response = request.bearer_auth(&provider.api_key).send().await?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await?;
-            return Err(Error::Api {
-                status: status.as_u16(),
-                body,
-            });
+        request = request.bearer_auth(&provider.api_key);
+
+        let mut attempt = 0;
+        loop {
+            // Buffered bodies, which these all are, can always be cloned.
+            let next = request.try_clone().filter(|_| attempt < self.max_retries);
+            let (error, wait) = match request.send().await {
+                Ok(response) => {
+                    let limit = rate_limit(provider, response.headers());
+                    if response.status().is_success() {
+                        return Ok((response, limit));
+                    }
+                    let wait = retry::is_retryable(response.status().as_u16(), response.headers())
+                        .then(|| retry::delay(attempt, limit.retry_after))
+                        .flatten();
+                    (api_error(response, limit).await, wait)
+                }
+                Err(error) => {
+                    let wait = error.is_connect().then(|| retry::delay(attempt, None)).flatten();
+                    (error.into(), wait)
+                }
+            };
+            let (Some(next), Some(wait)) = (next, wait) else {
+                return Err(error);
+            };
+            tokio::time::sleep(wait).await;
+            request = next;
+            attempt += 1;
         }
-        Ok(response)
+    }
+}
+
+fn http(timeout: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .read_timeout(timeout)
+        .build()
+        .expect("HTTP client setup")
+}
+
+fn rate_limit(provider: &Provider, headers: &HeaderMap) -> RateLimit {
+    let number = |name: &str| headers.get(name)?.to_str().ok()?.parse().ok();
+    let mut limit = provider.protocol.rate_limit(&number);
+    limit.retry_after = retry::retry_after(headers);
+    limit
+}
+
+/// The status is reported even if its body cannot be read.
+async fn api_error(response: reqwest::Response, rate_limit: RateLimit) -> Error {
+    Error::Api {
+        status: response.status().as_u16(),
+        body: response.text().await.unwrap_or_default(),
+        rate_limit,
     }
 }
 

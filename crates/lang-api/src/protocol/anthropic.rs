@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{Protocol, StreamDecoder, array, index, string};
-use crate::{Error, Event, FinishReason, Message, Part, Replay, Request, Response, Role, Usage};
+use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Usage};
 
 const NAME: &str = "anthropic-messages";
 
@@ -33,6 +33,16 @@ impl Protocol for Anthropic {
 
     fn stream_decoder(&self) -> Box<dyn StreamDecoder> {
         Box::new(Decoder::default())
+    }
+
+    fn rate_limit(&self, header: &dyn Fn(&str) -> Option<u64>) -> RateLimit {
+        RateLimit {
+            requests_limit: header("anthropic-ratelimit-requests-limit"),
+            requests_remaining: header("anthropic-ratelimit-requests-remaining"),
+            tokens_limit: header("anthropic-ratelimit-tokens-limit"),
+            tokens_remaining: header("anthropic-ratelimit-tokens-remaining"),
+            retry_after: None,
+        }
     }
 
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error> {
@@ -117,6 +127,7 @@ impl Protocol for Anthropic {
                 output_tokens: tokens("output_tokens"),
                 cached_input_tokens: cached,
             },
+            rate_limit: RateLimit::default(),
             raw: body,
         })
     }
@@ -208,6 +219,7 @@ impl StreamDecoder for Decoder {
             "error" => {
                 return Err(Error::Api {
                     status: 200,
+                    rate_limit: RateLimit::default(),
                     body: data["error"].to_string(),
                 });
             }

@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::RateLimit;
+
 #[derive(Debug)]
 pub enum Error {
     /// The model string is not `provider:model`.
@@ -11,7 +13,11 @@ pub enum Error {
     /// The request could not be sent or the body was not JSON.
     Http(reqwest::Error),
     /// The provider reported a failure.
-    Api { status: u16, body: String },
+    Api {
+        status: u16,
+        body: String,
+        rate_limit: RateLimit,
+    },
     /// The response did not have the expected shape.
     Decode(String),
 }
@@ -25,7 +31,7 @@ impl fmt::Display for Error {
             }
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::Http(error) => write!(f, "request failed: {error}"),
-            Self::Api { status, body } => write!(f, "API returned status {status}: {body}"),
+            Self::Api { status, body, .. } => write!(f, "API returned status {status}: {body}"),
             Self::Decode(what) => write!(f, "unexpected response: {what}"),
         }
     }

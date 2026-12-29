@@ -15,12 +15,15 @@
 //! ```
 //!
 //! [`Client::stream`] returns the same reply as [`Event`]s while it is generated.
+//!
+//! Failed requests are retried; see [`Client::max_retries`] and [`Client::timeout`].
 
 pub mod debug;
 pub mod protocol;
 
 mod client;
 mod error;
+mod retry;
 mod sse;
 mod stream;
 mod types;
@@ -28,4 +31,4 @@ mod types;
 pub use client::Client;
 pub use error::Error;
 pub use stream::{Event, EventStream};
-pub use types::{FinishReason, Message, Part, Replay, Request, Response, Role, Tool, Usage};
+pub use types::{FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Tool, Usage};

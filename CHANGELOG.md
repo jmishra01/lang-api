@@ -5,6 +5,8 @@
 - **Breaking:** `lang-api-openai` is folded into `lang-api`; `lang_api::openai::Client` is replaced by `lang_api::Client`.
 - Shared request and response types, with OpenAI and Anthropic support.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
+- Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.
+- `Client::timeout`, and rate-limit counts on `Response` and `Error::Api`.
 - **Breaking:** the CLI now takes `models <provider>` and `prompt <provider:model> <text>`.
 
 ## 0.1.0 - 2026-12-29
