@@ -10,7 +10,8 @@ use crate::{
 };
 
 impl ServerProtocol for Anthropic {
-    /// Blocks only Anthropic understands, such as thinking, are kept in [`Message::replay`].
+    /// Blocks only Anthropic understands, such as thinking, are kept in [`Message::replay`]. A
+    /// field with a cache breakpoint on one of its blocks is kept in [`Incoming::verbatim`].
     fn decode_request(&self, body: Value) -> Result<Incoming, Error> {
         let Value::Object(mut fields) = body else {
             return Err(Error::Decode("request is not an object".to_owned()));
@@ -20,6 +21,7 @@ impl ServerProtocol for Anthropic {
         let mut request = Request::default();
         let mut stream = false;
         let mut untranslated = Map::new();
+        let mut verbatim = Map::new();
         let (mut system, mut messages) = (None, None);
         for (key, value) in fields {
             match key.as_str() {
@@ -37,6 +39,9 @@ impl ServerProtocol for Anthropic {
                 }
                 "stream" => stream = value.as_bool().ok_or_else(|| invalid(&key))?,
                 "tools" => {
+                    if breakpoints(&value)? {
+                        verbatim.insert(key.clone(), value.clone());
+                    }
                     let tools = value.as_array().ok_or_else(|| invalid(&key))?;
                     request.tools = tools.iter().map(decode_tool).collect::<Result<_, _>>()?;
                 }
@@ -73,6 +78,9 @@ impl ServerProtocol for Anthropic {
         }
         if let Some(system) = system {
             decode_system(&system, &mut request)?;
+            if breakpoints(&system)? {
+                verbatim.insert("system".to_owned(), system);
+            }
         }
         let messages = messages.ok_or_else(|| Error::Decode("missing array field \"messages\"".to_owned()))?;
         request.messages = messages
@@ -81,11 +89,19 @@ impl ServerProtocol for Anthropic {
             .iter()
             .map(decode_message)
             .collect::<Result<_, _>>()?;
+        let mut marked = false;
+        for message in array(&json!({ "messages": messages }), "messages")? {
+            marked |= breakpoints(&message["content"])?;
+        }
+        if marked {
+            verbatim.insert("messages".to_owned(), messages);
+        }
         Ok(Incoming {
             request,
             stream,
             include_usage: true,
             untranslated,
+            verbatim,
         })
     }
 
@@ -267,6 +283,22 @@ fn encode_block(part: &Part) -> Result<Value, Error> {
     })
 }
 
+/// Whether any of these blocks, or the blocks of a tool result among them, marks where to cache.
+/// Only there is `cache_control` a setting: elsewhere it may be a tool's own data.
+fn breakpoints(blocks: &Value) -> Result<bool, Error> {
+    let mut found = false;
+    for block in blocks.as_array().into_iter().flatten() {
+        if !block["cache_control"].is_null() {
+            decode_cache(&block["cache_control"])?;
+            found = true;
+        }
+        if block["type"] == "tool_result" {
+            found |= breakpoints(&block["content"])?;
+        }
+    }
+    Ok(found)
+}
+
 fn set_effort(request: &mut Request, effort: Effort) -> Result<(), Error> {
     match request.effort.replace(effort) {
         None => Ok(()),
@@ -309,8 +341,7 @@ fn decode_fallback(fallbacks: &Value) -> Result<Fallback, Error> {
         .map(Fallback::Models)
 }
 
-/// A string, or text blocks. One may carry the breakpoint that the top-level one asks for, which
-/// is what encoding a cached request writes.
+/// A string, or text blocks.
 fn decode_system(system: &Value, request: &mut Request) -> Result<(), Error> {
     if let Value::String(text) = system {
         request.system = Some(text.clone());
@@ -321,9 +352,6 @@ fn decode_system(system: &Value, request: &mut Request) -> Result<(), Error> {
         only(block, &["type", "text", "cache_control"], "a system block")?;
         if block["type"] != "text" {
             return Err(unsupported("a system block that is not text"));
-        }
-        if !block["cache_control"].is_null() && Some(decode_cache(&block["cache_control"])?) != request.cache {
-            return Err(unsupported("a cache breakpoint on a block"));
         }
         texts.push(string(block, "text")?);
     }
@@ -336,7 +364,7 @@ fn decode_system(system: &Value, request: &mut Request) -> Result<(), Error> {
 fn decode_tool(tool: &Value) -> Result<Tool, Error> {
     only(
         tool,
-        &["type", "name", "description", "input_schema", "strict"],
+        &["type", "name", "description", "input_schema", "strict", "cache_control"],
         "a tool",
     )?;
     if !tool["type"].is_null() && tool["type"] != "custom" {
@@ -388,22 +416,22 @@ fn decode_message(message: &Value) -> Result<Message, Error> {
 fn decode_part(role: Role, block: &Value) -> Result<Part, Error> {
     Ok(match (role, string(block, "type")?.as_str()) {
         (_, "text") => {
-            only(block, &["type", "text"], "a text block")?;
+            only(block, &["type", "text", "cache_control"], "a text block")?;
             Part::Text(string(block, "text")?)
         }
         (Role::User, "image") => {
-            only(block, &["type", "source"], "an image block")?;
+            only(block, &["type", "source", "cache_control"], "an image block")?;
             Part::Image(decode_source(&block["source"])?)
         }
         (Role::User, "document") => {
-            only(block, &["type", "source", "title"], "a document block")?;
+            only(block, &["type", "source", "title", "cache_control"], "a document block")?;
             Part::File {
                 source: decode_source(&block["source"])?,
                 name: block["title"].as_str().map(str::to_owned),
             }
         }
         (Role::Assistant, "tool_use") => {
-            only(block, &["type", "id", "name", "input"], "a tool call")?;
+            only(block, &["type", "id", "name", "input", "cache_control"], "a tool call")?;
             Part::ToolCall {
                 id: string(block, "id")?,
                 name: string(block, "name")?,
@@ -411,7 +439,11 @@ fn decode_part(role: Role, block: &Value) -> Result<Part, Error> {
             }
         }
         (Role::User, "tool_result") => {
-            only(block, &["type", "tool_use_id", "content", "is_error"], "a tool result")?;
+            only(
+                block,
+                &["type", "tool_use_id", "content", "is_error", "cache_control"],
+                "a tool result",
+            )?;
             let content = match &block["content"] {
                 Value::Null => String::new(),
                 Value::String(text) => text.clone(),

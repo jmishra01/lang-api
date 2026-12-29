@@ -30,6 +30,8 @@ before it crosses a network.
 
 - A field with no common meaning, such as `top_p`, is passed on only to a provider that speaks the
   client's format (`openai-chat` or `anthropic`), and is refused otherwise.
-- A cache breakpoint on a message block is refused.
+- Cache breakpoints on blocks reach an `anthropic` provider. Other providers are served without
+  them, so the reply means the same but may cost more.
+- Tokens written to Anthropic's cache are reported as ordinary input tokens.
 - Thinking blocks a client sends back reach Anthropic only. Streamed replies do not include them.
 - Request headers such as `anthropic-beta` are not passed on.
