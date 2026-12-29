@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (0.2.0)
+
+- **Breaking:** `lang-api-openai` is folded into `lang-api`; `lang_api::openai::Client` is replaced by `lang_api::Client`.
+- Shared request and response types, with OpenAI and Anthropic support.
+- **Breaking:** the CLI now takes `models <provider>` and `prompt <provider:model> <text>`.
+
 ## 0.1.0 - 2026-12-29
 
 - OpenAI client: model listing and non-streaming Responses API calls.

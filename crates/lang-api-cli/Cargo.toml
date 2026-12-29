@@ -2,7 +2,7 @@
 name = "lang-api-cli"
 description = "Command line interface for lang-api (early release)"
 readme = "README.md"
-keywords = ["llm", "ai", "openai", "cli"]
+keywords = ["llm", "ai", "openai", "anthropic", "cli"]
 categories = ["command-line-utilities"]
 version.workspace = true
 edition.workspace = true

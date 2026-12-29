@@ -2,7 +2,7 @@
 name = "lang-api"
 description = "One API for many LLM providers (early release)"
 readme = "../../README.md"
-keywords = ["llm", "ai", "openai", "agent", "api"]
+keywords = ["llm", "ai", "openai", "anthropic", "api"]
 categories = ["api-bindings"]
 version.workspace = true
 edition.workspace = true
@@ -11,8 +11,13 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["openai"]
-openai = ["dep:lang-api-openai"]
+default = ["openai", "anthropic"]
+openai = []
+anthropic = []
 
 [dependencies]
-lang-api-openai = { workspace = true, optional = true }
+reqwest.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
