@@ -2,8 +2,8 @@
 
 One API for many LLM providers, with a gateway and agents to follow. Written in Rust.
 
-**Status: early.** OpenAI (Responses API) and Anthropic (Messages API) work for non-streaming text and tool calls.
-Streaming and everything else are in the [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
+**Status: early.** OpenAI (Responses API) and Anthropic (Messages API) work for text and tool calls, streamed or not.
+Everything else is in the [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
 This page describes the main branch (0.2, unreleased); 0.1.0 on crates.io has a different, OpenAI-only API.
 
 ## Library
@@ -31,6 +31,7 @@ async fn main() -> Result<(), lang_api::Error> {
 
 Change the model string to `openai:gpt-4o-mini` and the same program uses OpenAI.
 
+- Streaming: `Client::stream` returns `Event`s; the last one, `Event::Done`, carries the same `Response` as `send`.
 - Tools: add them with `Request::tool`, answer a call with `Message::tool_result`.
 - Provider-only settings: put them in `Request::extra`.
 - A setting a provider cannot express returns `Error::Unsupported`.

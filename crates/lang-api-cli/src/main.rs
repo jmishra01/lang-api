@@ -1,6 +1,7 @@
+use std::io::Write;
 use std::process::ExitCode;
 
-use lang_api::{Client, FinishReason, Request};
+use lang_api::{Client, Event, FinishReason, Request};
 
 const USAGE: &str = "usage: lang-api models <provider>\n       lang-api prompt <provider:model> <text>...";
 
@@ -23,12 +24,24 @@ async fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&models)?);
         }
         [command, model, text @ ..] if command == "prompt" && !text.is_empty() => {
-            let response = Client::from_env()
-                .send(&Request::new(model).user(text.join(" ")))
+            let mut stream = Client::from_env()
+                .stream(&Request::new(model).user(text.join(" ")))
                 .await?;
-            println!("{}", response.text());
-            if response.finish != FinishReason::Stop {
-                eprintln!("stopped early: {:?}", response.finish);
+            let mut stdout = std::io::stdout();
+            while let Some(event) = stream.next().await? {
+                match event {
+                    Event::Text(delta) => {
+                        write!(stdout, "{delta}")?;
+                        stdout.flush()?;
+                    }
+                    Event::Done(response) => {
+                        writeln!(stdout)?;
+                        if response.finish != FinishReason::Stop {
+                            eprintln!("stopped early: {:?}", response.finish);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         _ => return Err(USAGE.into()),

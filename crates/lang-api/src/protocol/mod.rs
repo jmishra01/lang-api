@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::{Error, Request, Response};
+use crate::{Error, Event, Request, Response};
 
 #[cfg(feature = "anthropic")]
 mod anthropic;
@@ -32,6 +32,30 @@ pub trait Protocol: Send + Sync {
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error>;
 
     fn decode(&self, body: Value) -> Result<Response, Error>;
+
+    /// Builds the body of a streamed request.
+    fn encode_stream(&self, model: &str, request: &Request) -> Result<Value, Error> {
+        let mut body = self.encode(model, request)?;
+        body["stream"] = Value::Bool(true);
+        Ok(body)
+    }
+
+    /// State for decoding one streamed reply.
+    fn stream_decoder(&self) -> Box<dyn StreamDecoder>;
+}
+
+/// Turns the events of one streamed reply into [`Event`]s.
+pub trait StreamDecoder: Send {
+    /// Takes the data of one server-sent event. The reply is complete once this returns [`Event::Done`].
+    fn push(&mut self, data: Value) -> Result<Vec<Event>, Error>;
+}
+
+#[cfg(any(feature = "openai", feature = "anthropic"))]
+fn index(value: &Value, key: &str) -> Result<usize, Error> {
+    value[key]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or_else(|| Error::Decode(format!("missing number field {key:?}")))
 }
 
 #[cfg(any(feature = "openai", feature = "anthropic"))]

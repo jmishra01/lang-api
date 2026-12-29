@@ -1,5 +1,5 @@
 use lang_api::protocol::{Anthropic, OpenAi, Protocol};
-use lang_api::{Error, FinishReason, Message, Part, Request, Tool, Usage};
+use lang_api::{Error, Event, FinishReason, Message, Part, Request, Response, Tool, Usage};
 use serde_json::{Value, json};
 
 fn weather_request() -> Request {
@@ -102,4 +102,118 @@ fn unsupported_settings_are_errors() {
 
     assert!(matches!(Anthropic.encode("m", &request), Err(Error::Unsupported(_))));
     assert!(OpenAi.encode("m", &request).is_ok());
+}
+
+/// Runs a streamed reply through a protocol's decoder.
+fn decode_stream(protocol: &dyn Protocol, data: Vec<Value>) -> Result<Vec<Event>, Error> {
+    let mut decoder = protocol.stream_decoder();
+    let mut events = Vec::new();
+    for item in data {
+        events.extend(decoder.push(item)?);
+    }
+    Ok(events)
+}
+
+fn done(events: &[Event]) -> &Response {
+    match events.last() {
+        Some(Event::Done(response)) => response,
+        other => panic!("expected Done, got {other:?}"),
+    }
+}
+
+/// The Anthropic reply above as events, with a text block added.
+fn anthropic_events(arguments: [&str; 2], stop_reason: &str) -> Vec<Value> {
+    let delta = |index: u32, delta: Value| json!({ "type": "content_block_delta", "index": index, "delta": delta });
+    let start =
+        |index: u32, block: Value| json!({ "type": "content_block_start", "index": index, "content_block": block });
+    let stop = |index: u32| json!({ "type": "content_block_stop", "index": index });
+    vec![
+        json!({ "type": "message_start", "message": { "id": "msg_1", "model": "m", "content": [], "stop_reason": null,
+            "usage": { "input_tokens": 15, "output_tokens": 1, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5 } } }),
+        start(0, json!({ "type": "thinking", "thinking": "", "signature": "" })),
+        delta(0, json!({ "type": "thinking_delta", "thinking": "hm" })),
+        delta(0, json!({ "type": "signature_delta", "signature": "sig" })),
+        stop(0),
+        json!({ "type": "ping" }),
+        start(1, json!({ "type": "text", "text": "" })),
+        delta(1, json!({ "type": "text_delta", "text": "Check" })),
+        delta(1, json!({ "type": "text_delta", "text": "ing." })),
+        stop(1),
+        start(
+            2,
+            json!({ "type": "tool_use", "id": "toolu_1", "name": "weather", "input": {} }),
+        ),
+        delta(2, json!({ "type": "input_json_delta", "partial_json": arguments[0] })),
+        delta(2, json!({ "type": "input_json_delta", "partial_json": arguments[1] })),
+        stop(2),
+        json!({ "type": "message_delta", "delta": { "stop_reason": stop_reason }, "usage": { "output_tokens": 5 } }),
+        json!({ "type": "message_stop" }),
+    ]
+}
+
+#[test]
+fn anthropic_stream_matches_the_whole_reply() {
+    let events = decode_stream(&Anthropic, anthropic_events(["{\"city\":", "\"Pune\"}"], "tool_use")).unwrap();
+
+    let whole = Anthropic
+        .decode(json!({
+            "id": "msg_1", "model": "m", "stop_reason": "tool_use",
+            "content": [
+                { "type": "thinking", "thinking": "hm", "signature": "sig" },
+                { "type": "text", "text": "Checking." },
+                { "type": "tool_use", "id": "toolu_1", "name": "weather", "input": { "city": "Pune" } }
+            ],
+            "usage": { "input_tokens": 15, "output_tokens": 5, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5 }
+        }))
+        .unwrap();
+    let response = done(&events);
+    assert_eq!(response.message, whole.message);
+    assert_eq!(response.finish, whole.finish);
+    assert_eq!(response.usage, whole.usage);
+    assert_eq!(events[0], Event::Text("Check".into()));
+    assert!(matches!(&events[2], Event::ToolCallStart { index: 2, name, .. } if name == "weather"));
+}
+
+#[test]
+fn cut_off_tool_arguments_are_kept_and_not_replayed() {
+    let events = decode_stream(&Anthropic, anthropic_events(["{\"city\":", "\"Pu"], "max_tokens")).unwrap();
+
+    let response = done(&events);
+    assert_eq!(response.finish, FinishReason::Length);
+    assert!(response.message.replay.is_none());
+    assert!(matches!(
+        response.message.content.last(),
+        Some(Part::ToolCall { arguments, .. }) if arguments == "{\"city\":\"Pu"
+    ));
+}
+
+#[test]
+fn openai_stream_ends_with_the_whole_reply() {
+    let events = decode_stream(
+        &OpenAi,
+        vec![
+            json!({ "type": "response.created" }),
+            json!({ "type": "response.output_item.added", "output_index": 1,
+                "item": { "type": "function_call", "call_id": "call_1", "name": "weather", "arguments": "" } }),
+            json!({ "type": "response.function_call_arguments.delta", "output_index": 1, "delta": "{\"city\":\"Pune\"}" }),
+            json!({ "type": "response.completed", "response": openai_reply() }),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(events.len(), 3);
+    assert_eq!(done(&events), &OpenAi.decode(openai_reply()).unwrap());
+}
+
+#[test]
+fn errors_inside_a_stream_are_reported() {
+    let anthropic = json!({ "type": "error", "error": { "type": "overloaded_error", "message": "Overloaded" } });
+    let openai = json!({ "type": "error", "message": "Overloaded" });
+
+    for result in [
+        decode_stream(&Anthropic, vec![anthropic]),
+        decode_stream(&OpenAi, vec![openai]),
+    ] {
+        assert!(matches!(result, Err(Error::Api { ref body, .. }) if body.contains("Overloaded")));
+    }
 }

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use super::{Protocol, array, string};
-use crate::{Error, FinishReason, Message, Part, Replay, Request, Response, Role, Usage};
+use super::{Protocol, StreamDecoder, array, index, string};
+use crate::{Error, Event, FinishReason, Message, Part, Replay, Request, Response, Role, Usage};
 
 const NAME: &str = "openai-responses";
 
@@ -20,6 +20,10 @@ impl Protocol for OpenAi {
 
     fn path(&self) -> &'static str {
         "/responses"
+    }
+
+    fn stream_decoder(&self) -> Box<dyn StreamDecoder> {
+        Box::new(Decoder)
     }
 
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error> {
@@ -126,6 +130,41 @@ impl Protocol for OpenAi {
                 cached_input_tokens: usage["input_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0),
             },
             raw: body,
+        })
+    }
+}
+
+/// Needs no state: the final event carries the whole response.
+struct Decoder;
+
+impl StreamDecoder for Decoder {
+    fn push(&mut self, mut data: Value) -> Result<Vec<Event>, Error> {
+        Ok(match string(&data, "type")?.as_str() {
+            "response.output_text.delta" | "response.refusal.delta" => {
+                vec![Event::Text(string(&data, "delta")?)]
+            }
+            "response.output_item.added" if data["item"]["type"] == "function_call" => {
+                vec![Event::ToolCallStart {
+                    index: index(&data, "output_index")?,
+                    id: string(&data["item"], "call_id")?,
+                    name: string(&data["item"], "name")?,
+                }]
+            }
+            "response.function_call_arguments.delta" => vec![Event::ToolCallArguments {
+                index: index(&data, "output_index")?,
+                delta: string(&data, "delta")?,
+            }],
+            "response.completed" | "response.incomplete" | "response.failed" => {
+                let response = OpenAi.decode(data["response"].take())?;
+                vec![Event::Done(Box::new(response))]
+            }
+            "error" => {
+                return Err(Error::Api {
+                    status: 200,
+                    body: data.to_string(),
+                });
+            }
+            _ => Vec::new(),
         })
     }
 }
