@@ -1,0 +1,47 @@
+use std::fmt;
+
+#[derive(Debug)]
+pub enum Error {
+    /// The model string is not `provider:model`.
+    InvalidModel(String),
+    /// No provider with this name is configured. For built-in ones, set its API key variable.
+    UnknownProvider(String),
+    /// The provider cannot express something in the request.
+    Unsupported(String),
+    /// The request could not be sent or the body was not JSON.
+    Http(reqwest::Error),
+    /// The provider reported a failure.
+    Api { status: u16, body: String },
+    /// The response did not have the expected shape.
+    Decode(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidModel(model) => write!(f, "model must be provider:model, got {model:?}"),
+            Self::UnknownProvider(name) => {
+                write!(f, "provider {name:?} is not configured; is its API key set?")
+            }
+            Self::Unsupported(what) => write!(f, "unsupported: {what}"),
+            Self::Http(error) => write!(f, "request failed: {error}"),
+            Self::Api { status, body } => write!(f, "API returned status {status}: {body}"),
+            Self::Decode(what) => write!(f, "unexpected response: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Http(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(error: reqwest::Error) -> Self {
+        Self::Http(error)
+    }
+}

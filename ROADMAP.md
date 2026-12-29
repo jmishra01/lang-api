@@ -5,108 +5,88 @@ is expected to have, plus agents. Background is in [docs/RESEARCH.md](docs/RESEA
 
 Versions are ordered by dependency and carry no dates. APIs may break between 0.x releases.
 
+## Approach
+
+The core is protocol translation, not another provider SDK. Each wire format gets one codec between it and
+shared types. The client uses a codec forwards (encode request, decode response); the gateway uses it backwards.
+So N client formats and M providers need N + M codecs, not N x M converters.
+
+This moves the gateway ahead of agents: `rig` and `genai` already serve Rust developers who want a client
+or agent library, while a small Rust gateway that speaks several formats is the more distinct thing to build.
+
 ## Principles
 
-- The core has no provider-specific code.
-- Use each provider's native protocol; fall back to OpenAI compatibility only when that is all there is.
+- The client has no provider-specific code; it all lives in the codecs.
+- Use each provider's native protocol.
 - Unsupported features return an error. They are never silently dropped.
-- Unknown request and response fields pass through.
+- Unknown request fields can be passed through, and the raw response is kept.
 - Use official protocol crates where they exist (for example `rmcp` for MCP).
-- Every adapter passes the same conformance tests against recorded responses.
+- Every codec passes the same tests against recorded responses.
+- A new crate is added only for a separate dependency set or binary. Providers are features, not crates.
 
 ## Crate layout
 
-| Crate | Role | Status |
+| Crate | Role | When |
 |---|---|---|
-| `lang-api` | Facade that re-exports the rest behind features | 0.1 |
-| `lang-api-openai` | OpenAI adapter | 0.1 |
-| `lang-api-cli` | `lang-api` command | 0.1 |
-| `lang-api-core` | Shared types and traits | 0.2 |
-| `lang-api-anthropic`, `lang-api-gemini` | Native adapters | 0.3 |
-| `lang-api-openai-compat` | Ollama, vLLM, Groq, DeepSeek, OpenRouter and others | 0.3 |
-| `lang-api-bedrock`, `lang-api-vertex`, `lang-api-azure` | Cloud platforms | 0.4 |
-| `lang-api-agent` | Agent runtime | 0.6 |
-| `lang-api-mcp`, `lang-api-rag` | MCP and retrieval | 0.7 |
-| `lang-api-gateway` | HTTP server | 0.8 |
+| `lang-api` | Types, codecs, client | now |
+| `lang-api-cli` | `lang-api` command | now |
+| `lang-api-gateway` | HTTP server | 0.4 |
+| `lang-api-agent` | Agent runtime, MCP | 0.6 |
 
-## 0.1 Foundation
+`lang-api-openai` 0.1.0 is on crates.io but is no longer developed; it was folded into `lang-api`.
 
-- [x] Workspace with three crates
-- [x] OpenAI client: Responses API (non-streaming) and model listing
-- [x] Typed errors, API key redacted in debug output
-- [x] CLI with `models` and `prompt`
+## 0.1 Foundation (released)
 
-## 0.2 Core types
+- [x] OpenAI client, CLI, redacted `curl` debugging
 
-- [ ] `lang-api-core`: messages, content parts, roles, usage, finish reason, errors
-- [ ] `Provider` trait with capability discovery
-- [ ] Typed request builder for the OpenAI Responses and Chat Completions APIs
-- [ ] Streaming (SSE) with a common event type
-- [ ] Timeouts, retries with backoff, rate-limit headers, cancellation
-- [ ] Mock server test suite and CI (fmt, clippy, test, minimum Rust version)
+## 0.2 One API, two providers
 
-## 0.3 Multi-provider
+- [x] Shared types for messages, tools, usage and finish reason
+- [x] OpenAI Responses and Anthropic Messages codecs
+- [x] `provider:model` routing, custom base URLs, pass-through fields
+- [ ] Streaming with a common event type
+- [ ] Retries with backoff, rate-limit headers, configurable timeout
+- [ ] Recorded-response tests, then a live smoke test per provider
+- [ ] CI: fmt, clippy, test, each feature alone, minimum Rust version
 
-- [ ] Anthropic Messages and Gemini adapters
-- [ ] OpenAI-compatible adapter with per-provider presets
-- [ ] `provider:model` string resolution and custom base URL and auth
-- [ ] Conformance tests shared by all adapters
+## 0.3 Coverage
 
-Done when the same program runs on three providers by changing one string.
-
-## 0.4 Tools, structured output, multimodal
-
-- [ ] Tool calling, parallel calls, `#[tool]` derive macro
-- [ ] JSON Schema output, typed `extract::<T>()` with validation retry
-- [ ] Image, file and audio input
-- [ ] Reasoning controls and prompt caching
+- [ ] OpenAI Chat Completions codec (covers Ollama, vLLM, Groq, DeepSeek, OpenRouter and others)
+- [ ] Gemini codec
+- [ ] Image and file input, reasoning controls, prompt caching
+- [ ] Structured output with typed extraction and validation retry
+- [ ] Refusal fallback options
 - [ ] Bedrock, Vertex and Azure
 
-## 0.5 Full API surface
+## 0.4 Gateway
 
-- [ ] Embeddings and rerank
-- [ ] Image generation, speech to text, text to speech
-- [ ] Files, batch jobs, moderation, token counting
-- [ ] Realtime voice sessions
-- [ ] Model registry with context limits and prices, cost per request
+- [ ] Decode requests and encode responses for every codec
+- [ ] Server with OpenAI, Anthropic and Gemini compatible endpoints
+- [ ] Single-file configuration and container image
+- [ ] Routing, fallbacks, load balancing
+
+## 0.5 Gateway controls
+
+- [ ] Virtual keys, teams, budgets, rate limits
+- [ ] Model registry with prices and cost tracking
+- [ ] Caching, guardrails
+- [ ] OpenTelemetry GenAI traces and Prometheus metrics
 
 ## 0.6 Agents
 
 - [ ] Tool loop with step, token and cost limits
 - [ ] Hooks and human approval before a tool runs
-- [ ] Sessions, memory and context compaction
-- [ ] Saved state so a run can resume
-- [ ] Subagents, handoffs and graph workflows
-
-## 0.7 Protocols and retrieval
-
+- [ ] Sessions, saved state, context compaction
 - [ ] MCP client and server through `rmcp`
-- [ ] A2A client and server
-- [ ] Vector store trait, chunking, RAG pipeline
+- [ ] Subagents and handoffs
 
-## 0.8 Gateway
+## Later, as demand shows
 
-- [ ] Server exposing OpenAI, Open Responses, Anthropic and Gemini formats
-- [ ] Routing, fallbacks, load balancing, circuit breaking
-- [ ] Virtual keys, teams, budgets, rate limits, spend tracking
-- [ ] Exact and semantic caching
-- [ ] Container image and single-file configuration
+- Embeddings, rerank, images, audio, realtime, batch, files
+- RAG, A2A, evals, prompt management, admin UI
+- Python and TypeScript bindings, WASM
 
-## 0.9 Operations and quality
-
-- [ ] OpenTelemetry GenAI traces, Prometheus metrics, audit log
-- [ ] Guardrails: redaction, content filters, custom hooks
-- [ ] Evals, datasets, prompt templates and versioning, A/B tests
-- [ ] Admin UI
-- [ ] Published benchmarks
-
-## 1.0 Stable
+## 1.0
 
 - [ ] API review and semver guarantee
-- [ ] Complete docs and examples
-- [ ] Security review
-
-## Later
-
-- Python and TypeScript bindings
-- WASM build of the client crates
+- [ ] Docs, security review, published benchmarks

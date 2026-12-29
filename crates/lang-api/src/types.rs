@@ -1,0 +1,165 @@
+use serde_json::{Map, Value};
+
+/// A request that any provider can be asked to serve.
+#[derive(Debug, Clone, Default)]
+pub struct Request {
+    /// `provider:model`, for example `openai:gpt-4o-mini`.
+    pub model: String,
+    pub system: Option<String>,
+    pub messages: Vec<Message>,
+    pub max_output_tokens: Option<u32>,
+    /// Providers that no longer accept it return [`Error::Unsupported`](crate::Error::Unsupported).
+    pub temperature: Option<f32>,
+    pub tools: Vec<Tool>,
+    /// Provider-specific fields, merged into the body last. They override generated fields.
+    pub extra: Map<String, Value>,
+}
+
+impl Request {
+    pub fn new(model: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn system(mut self, system: impl Into<String>) -> Self {
+        self.system = Some(system.into());
+        self
+    }
+
+    pub fn user(self, text: impl Into<String>) -> Self {
+        self.message(Message::user(text))
+    }
+
+    /// Appends a turn. Pass `response.message` to continue a conversation.
+    pub fn message(mut self, message: Message) -> Self {
+        self.messages.push(message);
+        self
+    }
+
+    pub fn tool(mut self, tool: Tool) -> Self {
+        self.tools.push(tool);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub role: Role,
+    pub content: Vec<Part>,
+    /// The provider's own form of an assistant turn. When present and the next request uses the
+    /// same protocol, it is sent back unchanged instead of `content`, so reasoning blocks and other
+    /// provider-only items survive. Set it to `None` if you edit `content`.
+    pub replay: Option<Replay>,
+}
+
+impl Message {
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::new(Role::User, vec![Part::Text(text.into())])
+    }
+
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self::new(Role::Assistant, vec![Part::Text(text.into())])
+    }
+
+    /// The answer to a [`Part::ToolCall`].
+    pub fn tool_result(call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        let result = Part::ToolResult {
+            call_id: call_id.into(),
+            content: content.into(),
+            is_error: false,
+        };
+        Self::new(Role::User, vec![result])
+    }
+
+    pub fn new(role: Role, content: Vec<Part>) -> Self {
+        Self {
+            role,
+            content,
+            replay: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replay {
+    /// [`Protocol::name`](crate::protocol::Protocol::name) of the protocol that produced the items.
+    pub protocol: &'static str,
+    pub items: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part {
+    Text(String),
+    ToolCall {
+        id: String,
+        name: String,
+        /// JSON text. It can be incomplete if the reply was cut off.
+        arguments: String,
+    },
+    ToolResult {
+        call_id: String,
+        content: String,
+        /// OpenAI has no field for this, so there the content has to say that the call failed.
+        is_error: bool,
+    },
+}
+
+/// A function the model may call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tool {
+    pub name: String,
+    pub description: String,
+    /// JSON Schema of the arguments.
+    pub parameters: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Response {
+    pub id: String,
+    pub model: String,
+    pub message: Message,
+    pub finish: FinishReason,
+    pub usage: Usage,
+    /// The full body as received.
+    pub raw: Value,
+}
+
+impl Response {
+    /// All text parts joined.
+    pub fn text(&self) -> String {
+        self.message
+            .content
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FinishReason {
+    Stop,
+    /// Output or context limit reached.
+    Length,
+    ToolCalls,
+    Refusal,
+    Other(String),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// All input tokens, cached ones included.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_input_tokens: u64,
+}

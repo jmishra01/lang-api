@@ -7,7 +7,7 @@ cargo install lang-api-cli
 ```
 
 ```bash
-export OPENAI_API_KEY=...
-lang-api models
-lang-api prompt "Write a short bedtime story"
+export OPENAI_API_KEY=...      # or ANTHROPIC_API_KEY
+lang-api models openai
+lang-api prompt openai:gpt-4o-mini "Write a short bedtime story"
 ```

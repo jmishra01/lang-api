@@ -58,6 +58,8 @@ Check a project's own docs before relying on a detail.
 
 ## Where lang-api can differ
 
+The roadmap turns this into protocol codecs that serve both a client and a gateway.
+
 1. One Rust codebase usable as a library, a CLI and a self-hosted gateway, with the same types in all three.
 2. Native protocol adapters, with a lossless escape hatch for provider-specific fields.
 3. The gateway accepts OpenAI, Anthropic and Gemini request formats, not only OpenAI's.

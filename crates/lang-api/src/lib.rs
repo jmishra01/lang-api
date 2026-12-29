@@ -1,7 +1,28 @@
 //! One API for many LLM providers.
 //!
-//! This is an early release. Only OpenAI is available, re-exported as [`openai`].
-//! See the [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md) for what comes next.
+//! A [`Request`] and a [`Response`] mean the same thing for every provider. Each provider is a
+//! [`Protocol`](protocol::Protocol): a pure translation between those types and a wire format.
+//!
+//! ```no_run
+//! # async fn run() -> Result<(), lang_api::Error> {
+//! use lang_api::{Client, Request};
+//!
+//! let client = Client::from_env();
+//! let response = client.send(&Request::new("anthropic:claude-opus-5-6").user("Hello")).await?;
+//! println!("{}", response.text());
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Streaming is not supported yet.
 
-#[cfg(feature = "openai")]
-pub use lang_api_openai as openai;
+pub mod debug;
+pub mod protocol;
+
+mod client;
+mod error;
+mod types;
+
+pub use client::Client;
+pub use error::Error;
+pub use types::{FinishReason, Message, Part, Replay, Request, Response, Role, Tool, Usage};
