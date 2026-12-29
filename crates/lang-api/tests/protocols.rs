@@ -1,4 +1,4 @@
-use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat, Protocol};
+use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
 use lang_api::{Error, Event, FinishReason, Message, Part, Request, Response, Tool, Usage};
 use serde_json::{Value, json};
 
@@ -338,4 +338,135 @@ fn chat_errors_in_a_successful_reply_are_reported() {
     ] {
         assert!(matches!(result, Err(Error::Api { ref body, .. }) if body.contains("Overloaded")));
     }
+}
+
+fn gemini_reply() -> Value {
+    json!({
+        "id": "v1_1", "model": "m", "object": "interaction", "status": "requires_action",
+        "steps": [
+            { "type": "thought", "signature": "sig" },
+            { "type": "function_call", "id": "call_1", "name": "weather", "arguments": { "city": "Pune" } }
+        ],
+        "usage": { "total_input_tokens": 30, "total_output_tokens": 3, "total_thought_tokens": 2, "total_cached_tokens": 10 }
+    })
+}
+
+#[test]
+fn gemini_decodes_to_the_shared_meaning() {
+    let response = Gemini.decode(gemini_reply()).unwrap();
+
+    assert_eq!(response.finish, FinishReason::ToolCalls);
+    assert_eq!(
+        response.usage,
+        Usage {
+            input_tokens: 30,
+            output_tokens: 5,
+            cached_input_tokens: 10
+        }
+    );
+    assert!(matches!(
+        &response.message.content[..],
+        [Part::ToolCall { name, arguments, .. }] if name == "weather" && arguments == r#"{"city":"Pune"}"#
+    ));
+}
+
+#[test]
+fn gemini_encodes_a_tool_round_trip_without_storing_it() {
+    let turn = Gemini.decode(gemini_reply()).unwrap().message;
+    let mut request = weather_request()
+        .message(turn)
+        .message(Message::tool_result("call_1", "31C"));
+    request.max_output_tokens = Some(50);
+
+    let body = Gemini.encode("m", &request).unwrap();
+
+    assert_eq!(body["store"], false);
+    assert_eq!(body["system_instruction"], "Be brief.");
+    assert_eq!(body["generation_config"]["max_output_tokens"], 50);
+    assert_eq!(body["tools"][0]["type"], "function");
+    assert_eq!(body["input"][0]["type"], "user_input");
+    // The thought and its signature go back with the call.
+    assert_eq!(body["input"][1], gemini_reply()["steps"][0]);
+    assert_eq!(body["input"][2], gemini_reply()["steps"][1]);
+    assert_eq!(body["input"][3]["call_id"], "call_1");
+    assert_eq!(body["input"][3]["name"], "weather");
+    assert_eq!(body["input"][3]["result"], "31C");
+}
+
+#[test]
+fn a_conversation_can_move_to_gemini() {
+    let turn = Anthropic.decode(anthropic_reply()).unwrap().message;
+    let request = weather_request()
+        .message(turn)
+        .message(Message::tool_result("toolu_1", "31C"));
+
+    let body = Gemini.encode("m", &request).unwrap();
+
+    assert_eq!(body["input"][1]["type"], "function_call");
+    assert_eq!(body["input"][1]["arguments"]["city"], "Pune");
+    assert_eq!(body["input"][2]["name"], "weather");
+}
+
+fn gemini_events(arguments: [&str; 2]) -> Vec<Value> {
+    let mut events = vec![
+        json!({ "event_type": "interaction.created",
+            "interaction": { "id": "v1_1", "model": "m", "object": "interaction", "status": "in_progress" } }),
+        json!({ "event_type": "step.start", "index": 0, "step": { "type": "thought" } }),
+        json!({ "event_type": "step.delta", "index": 0, "delta": { "type": "thought_signature", "signature": "sig" } }),
+        json!({ "event_type": "step.stop", "index": 0 }),
+        json!({ "event_type": "step.start", "index": 1, "step": { "type": "model_output" } }),
+        json!({ "event_type": "step.delta", "index": 1, "delta": { "type": "text", "text": "Let me " } }),
+        json!({ "event_type": "step.delta", "index": 1, "delta": { "type": "text", "text": "check." } }),
+        json!({ "event_type": "step.stop", "index": 1 }),
+        json!({ "event_type": "step.start", "index": 2,
+            "step": { "type": "function_call", "id": "call_1", "name": "weather", "arguments": {} } }),
+    ];
+    for part in arguments {
+        events.push(json!({ "event_type": "step.delta", "index": 2,
+            "delta": { "type": "arguments_delta", "arguments": part } }));
+    }
+    events.push(json!({ "event_type": "step.stop", "index": 2 }));
+    events.push(json!({ "event_type": "interaction.completed",
+        "interaction": { "id": "v1_1", "status": "requires_action", "usage": { "total_input_tokens": 7 } } }));
+    events
+}
+
+#[test]
+fn gemini_stream_matches_the_whole_reply() {
+    let events = decode_stream(&Gemini, gemini_events([r#"{"city":"#, r#""Pune"}"#])).unwrap();
+    let response = done(&events);
+
+    assert_eq!(response.text(), "Let me check.");
+    assert_eq!(response.finish, FinishReason::ToolCalls);
+    assert_eq!(response.usage.input_tokens, 7);
+    assert!(matches!(
+        &response.message.content[1],
+        Part::ToolCall { arguments, .. } if arguments == r#"{"city":"Pune"}"#
+    ));
+    let replay = response.message.replay.as_ref().unwrap();
+    assert_eq!(replay.items[0]["signature"], "sig");
+}
+
+#[test]
+fn gemini_keeps_cut_off_arguments_and_does_not_replay_them() {
+    let events = decode_stream(&Gemini, gemini_events([r#"{"city":"#, r#""Pu"#])).unwrap();
+    let response = done(&events);
+
+    assert!(response.message.replay.is_none());
+    assert!(matches!(
+        &response.message.content[1],
+        Part::ToolCall { arguments, .. } if arguments == r#"{"city":"Pu"#
+    ));
+}
+
+#[test]
+fn gemini_reports_blocks_and_failures() {
+    let mut reply = json!({ "status": "incomplete", "steps": [], "errors": [{ "code": "safety" }] });
+    assert_eq!(Gemini.decode(reply.clone()).unwrap().finish, FinishReason::Refusal);
+
+    reply = json!({ "status": "failed", "steps": [], "errors": [{ "code": "api_error" }] });
+    assert!(matches!(Gemini.decode(reply), Err(Error::Api { .. })));
+
+    let error = json!({ "event_type": "error", "error": { "code": "gateway_timeout" } });
+    assert!(matches!(decode_stream(&Gemini, vec![error]), Err(Error::Api { .. })));
 }

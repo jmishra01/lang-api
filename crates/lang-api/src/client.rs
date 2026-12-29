@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::RequestBuilder;
-use reqwest::header::HeaderMap;
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::Value;
 
 use crate::protocol::Protocol;
@@ -74,7 +74,8 @@ impl Client {
         self
     }
 
-    /// Adds `openai` and `anthropic` for whichever of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` is set.
+    /// Adds `openai`, `anthropic` and `gemini` for whichever of `OPENAI_API_KEY`,
+    /// `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` is set.
     ///
     /// Also adds `openai-chat`, the Chat Completions API. It is OpenAI's, unless
     /// `OPENAI_CHAT_BASE_URL` names another server; that one only gets `OPENAI_CHAT_API_KEY`,
@@ -97,6 +98,10 @@ impl Client {
         #[cfg(feature = "anthropic")]
         if let Some(key) = env_value("ANTHROPIC_API_KEY") {
             client = client.provider("anthropic", crate::protocol::Anthropic, key);
+        }
+        #[cfg(feature = "gemini")]
+        if let Some(key) = env_value("GEMINI_API_KEY") {
+            client = client.provider("gemini", crate::protocol::Gemini, key);
         }
         client
     }
@@ -189,7 +194,10 @@ impl Client {
         }
         // Local servers often need no key, and some reject an empty one.
         if !provider.api_key.is_empty() {
-            request = request.bearer_auth(&provider.api_key);
+            request = match provider.protocol.api_key_header() {
+                Some(name) => request.header(name, secret(&provider.api_key)?),
+                None => request.bearer_auth(&provider.api_key),
+            };
         }
 
         let mut attempt = 0;
@@ -229,6 +237,14 @@ fn http(timeout: Duration) -> reqwest::Client {
         .expect("HTTP client setup")
 }
 
+/// A header value that is left out of debug output.
+fn secret(key: &str) -> Result<HeaderValue, Error> {
+    let mut value =
+        HeaderValue::from_str(key).map_err(|_| Error::Unsupported("an API key with control characters".to_owned()))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
 fn rate_limit(provider: &Provider, headers: &HeaderMap) -> RateLimit {
     let number = |name: &str| headers.get(name)?.to_str().ok()?.parse().ok();
     let mut limit = provider.protocol.rate_limit(&number);
@@ -245,7 +261,7 @@ async fn api_error(response: reqwest::Response, rate_limit: RateLimit) -> Error 
     }
 }
 
-#[cfg(any(feature = "openai", feature = "anthropic"))]
+#[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
 fn env_value(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }

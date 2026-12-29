@@ -15,6 +15,7 @@ pub fn to_curl(req: &Request) -> String {
             || name == header::COOKIE
             || name == "api-key"
             || name == "x-api-key"
+            || name == "x-goog-api-key"
         {
             "<redacted>"
         } else {

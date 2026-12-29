@@ -6,7 +6,7 @@
 //!
 //! Only the body and the rate-limit headers are kept. Read them before committing.
 
-#![cfg(all(feature = "openai", feature = "anthropic"))]
+#![cfg(all(feature = "openai", feature = "anthropic", feature = "gemini"))]
 
 mod common;
 
@@ -14,7 +14,7 @@ use std::fs;
 use std::path::Path;
 
 use lang_api::Request;
-use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat, Protocol};
+use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
 
 async fn record(provider: &str, protocol: &dyn Protocol, key: &str, model: &str) {
     let key = std::env::var(key).unwrap_or_else(|_| panic!("{key} is not set"));
@@ -30,7 +30,11 @@ async fn record(provider: &str, protocol: &dyn Protocol, key: &str, model: &str)
             (format!("{name}.sse"), protocol.encode_stream(model, &request).unwrap()),
         ] {
             let url = format!("{}{}", protocol.default_base_url(), protocol.path());
-            let mut call = reqwest::Client::new().post(url).bearer_auth(&key).json(&body);
+            let call = reqwest::Client::new().post(url).json(&body);
+            let mut call = match protocol.api_key_header() {
+                Some(header) => call.header(header, &key),
+                None => call.bearer_auth(&key),
+            };
             for (header, value) in protocol.headers() {
                 call = call.header(*header, *value);
             }
@@ -67,4 +71,10 @@ async fn openai_chat() {
 #[ignore = "calls the real API and overwrites the recordings"]
 async fn anthropic() {
     record("anthropic", &Anthropic, "ANTHROPIC_API_KEY", "claude-haiku-5-5").await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API and overwrites the recordings"]
+async fn gemini() {
+    record("gemini", &Gemini, "GEMINI_API_KEY", "gemini-3.6-flash").await;
 }

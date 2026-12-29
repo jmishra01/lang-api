@@ -28,6 +28,6 @@ jobs:
       - run: cargo test --locked --workspace
       - name: Each provider feature on its own
         run: |
-          for features in "" openai anthropic; do
+          for features in "" openai anthropic gemini; do
             cargo clippy --locked -p lang-api --no-default-features --features "$features"
           done
