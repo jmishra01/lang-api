@@ -48,6 +48,15 @@ cargo run -p lang-api-cli -- prompt anthropic:claude-opus-5-6 "Say hello"
 cargo run -p lang-api-cli -- models openai
 ```
 
+## Testing
+
+`cargo test` runs offline, against replies recorded from the real APIs. To check the APIs themselves
+(this costs a little and needs the provider's key):
+
+```bash
+cargo test -p lang-api --test live openai -- --ignored
+```
+
 ## Design
 
 Each provider is a `Protocol`: a pure translation between shared types and one wire format, with no HTTP in it.

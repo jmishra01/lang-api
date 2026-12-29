@@ -1,59 +1,18 @@
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+#[path = "common/server.rs"]
+mod server;
+
+use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
 use lang_api::protocol::{Anthropic, OpenAi};
 use lang_api::{Client, Error, Event, Request};
+use server::serve_each;
 
 /// Serves one canned HTTP response and returns the request head that arrived.
 fn serve(status: &'static str, body: &'static str) -> (String, thread::JoinHandle<String>) {
     let (url, handle) = serve_each(vec![(status, "", body)]);
     (url, thread::spawn(move || handle.join().unwrap().remove(0)))
-}
-
-/// Serves one response per connection, given as status, extra header lines and body,
-/// and returns the requests that arrived.
-fn serve_each(replies: Vec<(&'static str, &'static str, &'static str)>) -> (String, thread::JoinHandle<Vec<String>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let handle = thread::spawn(move || {
-        replies
-            .into_iter()
-            .map(|(status, headers, body)| {
-                let (mut stream, _) = listener.accept().unwrap();
-                let request = read_request(&mut stream);
-                let response = format!(
-                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n{headers}\r\n{body}",
-                    body.len()
-                );
-                stream.write_all(response.as_bytes()).unwrap();
-                request
-            })
-            .collect()
-    });
-    (url, handle)
-}
-
-/// Reads the head and the whole body, so closing the socket does not reset the connection.
-fn read_request(stream: &mut TcpStream) -> String {
-    let mut request = Vec::new();
-    let mut chunk = [0; 1024];
-    loop {
-        let text = String::from_utf8_lossy(&request);
-        if let Some((head, body)) = text.split_once("\r\n\r\n") {
-            let length = head
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length: "))
-                .map_or(0, |value| value.parse().unwrap());
-            if body.len() >= length {
-                return text.into_owned();
-            }
-        }
-        let read = stream.read(&mut chunk).unwrap();
-        assert!(read > 0, "connection closed early");
-        request.extend_from_slice(&chunk[..read]);
-    }
 }
 
 #[tokio::test]
