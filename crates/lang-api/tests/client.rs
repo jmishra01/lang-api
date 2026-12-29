@@ -3,7 +3,7 @@ use std::net::TcpListener;
 use std::thread;
 
 use lang_api::protocol::{Anthropic, OpenAi};
-use lang_api::{Client, Error, Request};
+use lang_api::{Client, Error, Event, Request};
 
 /// Serves one canned HTTP response and returns the request head that arrived.
 fn serve(status: &'static str, body: &'static str) -> (String, thread::JoinHandle<String>) {
@@ -65,4 +65,38 @@ async fn bad_model_strings_are_rejected() {
 
     assert!(matches!(no_prefix, Err(Error::InvalidModel(_))));
     assert!(matches!(unknown, Err(Error::UnknownProvider(_))));
+}
+
+const STREAM: &str = concat!(
+    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"m\",\"content\":[]}}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n",
+    "data: {\"type\":\"message_stop\"}\n\n",
+);
+
+#[tokio::test]
+async fn stream_yields_text_then_done() {
+    let (url, server) = serve("200 OK", STREAM);
+    let client = Client::new().provider_at("claude", Anthropic, "test-key", url);
+
+    let mut stream = client.stream(&Request::new("claude:m").user("hello")).await.unwrap();
+
+    assert_eq!(stream.next().await.unwrap(), Some(Event::Text("hi".into())));
+    assert!(matches!(stream.next().await.unwrap(), Some(Event::Done(response)) if response.text() == "hi"));
+    assert_eq!(stream.next().await.unwrap(), None);
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_stream_that_stops_early_is_an_error() {
+    let (url, server) = serve("200 OK", "data: {\"type\":\"ping\"}\n\n");
+    let client = Client::new().provider_at("claude", Anthropic, "test-key", url);
+
+    let mut stream = client.stream(&Request::new("claude:m").user("hello")).await.unwrap();
+
+    assert!(matches!(stream.next().await, Err(Error::Decode(_))));
+    assert_eq!(stream.next().await.unwrap(), None);
+    server.join().unwrap();
 }

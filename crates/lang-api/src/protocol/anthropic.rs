@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
-use super::{Protocol, array, string};
-use crate::{Error, FinishReason, Message, Part, Replay, Request, Response, Role, Usage};
+use super::{Protocol, StreamDecoder, array, index, string};
+use crate::{Error, Event, FinishReason, Message, Part, Replay, Request, Response, Role, Usage};
 
 const NAME: &str = "anthropic-messages";
 
@@ -27,6 +29,10 @@ impl Protocol for Anthropic {
 
     fn headers(&self) -> &'static [(&'static str, &'static str)] {
         &[("anthropic-version", "2026-10-21")]
+    }
+
+    fn stream_decoder(&self) -> Box<dyn StreamDecoder> {
+        Box::new(Decoder::default())
     }
 
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error> {
@@ -113,6 +119,161 @@ impl Protocol for Anthropic {
             },
             raw: body,
         })
+    }
+}
+
+/// Rebuilds the message from its events, then decodes it like a non-streamed one.
+#[derive(Default)]
+struct Decoder {
+    message: Value,
+    blocks: Vec<Value>,
+    /// Tool input JSON received so far, by block index.
+    inputs: BTreeMap<usize, String>,
+    /// Inputs that never became valid JSON, by block index.
+    cut_off: BTreeMap<usize, String>,
+}
+
+impl StreamDecoder for Decoder {
+    fn push(&mut self, mut data: Value) -> Result<Vec<Event>, Error> {
+        let mut events = Vec::new();
+        match string(&data, "type")?.as_str() {
+            "message_start" => self.message = data["message"].take(),
+            "content_block_start" => {
+                let at = index(&data, "index")?;
+                if at != self.blocks.len() {
+                    return Err(Error::Decode(format!("content block {at} out of order")));
+                }
+                let block = data["content_block"].take();
+                match block["type"].as_str() {
+                    Some("tool_use") => events.push(Event::ToolCallStart {
+                        index: at,
+                        id: string(&block, "id")?,
+                        name: string(&block, "name")?,
+                    }),
+                    Some("text") => {
+                        if let Some(text) = block["text"].as_str().filter(|text| !text.is_empty()) {
+                            events.push(Event::Text(text.to_owned()));
+                        }
+                    }
+                    _ => {}
+                }
+                self.blocks.push(block);
+            }
+            "content_block_delta" => {
+                let at = index(&data, "index")?;
+                let block = self.block(at)?;
+                let delta = &data["delta"];
+                match delta["type"].as_str() {
+                    Some("text_delta") => {
+                        let text = string(delta, "text")?;
+                        append(&mut block["text"], &text);
+                        events.push(Event::Text(text));
+                    }
+                    Some("thinking_delta") => append(&mut block["thinking"], &string(delta, "thinking")?),
+                    Some("signature_delta") => append(&mut block["signature"], &string(delta, "signature")?),
+                    Some("citations_delta") => match block["citations"].as_array_mut() {
+                        Some(citations) => citations.push(delta["citation"].clone()),
+                        None => block["citations"] = json!([delta["citation"]]),
+                    },
+                    Some("input_json_delta") => {
+                        let part = string(delta, "partial_json")?;
+                        let is_tool_call = block["type"] == "tool_use";
+                        self.inputs.entry(at).or_default().push_str(&part);
+                        if is_tool_call && !part.is_empty() {
+                            events.push(Event::ToolCallArguments { index: at, delta: part });
+                        }
+                    }
+                    // Skipping it would leave a hole in the replayed message.
+                    other => return Err(Error::Decode(format!("unknown delta type {other:?}"))),
+                }
+            }
+            "content_block_stop" => {
+                let at = index(&data, "index")?;
+                let json = self.inputs.remove(&at).unwrap_or_default();
+                let block = self.block(at)?;
+                if !json.is_empty() {
+                    match serde_json::from_str(&json) {
+                        Ok(input) => block["input"] = input,
+                        Err(_) => {
+                            self.cut_off.insert(at, json);
+                        }
+                    }
+                }
+            }
+            "message_delta" => {
+                merge(&mut self.message["usage"], data["usage"].take());
+                merge(&mut self.message, data["delta"].take());
+            }
+            "message_stop" => events.push(Event::Done(Box::new(self.finish()?))),
+            "error" => {
+                return Err(Error::Api {
+                    status: 200,
+                    body: data["error"].to_string(),
+                });
+            }
+            // `ping`, and event types added later.
+            _ => {}
+        }
+        Ok(events)
+    }
+}
+
+impl Decoder {
+    fn block(&mut self, at: usize) -> Result<&mut Value, Error> {
+        self.blocks
+            .get_mut(at)
+            .ok_or_else(|| Error::Decode(format!("no content block {at}")))
+    }
+
+    fn finish(&mut self) -> Result<Response, Error> {
+        // A block that never stopped has unfinished input too.
+        self.cut_off.append(&mut self.inputs);
+        let mut message = self.message.take();
+        if !message.is_object() {
+            return Err(Error::Decode("stream had no message_start".to_owned()));
+        }
+        message["content"] = Value::Array(std::mem::take(&mut self.blocks));
+
+        // Unfinished tool input: hand over the text as it is, and do not replay a made-up input.
+        let calls: Vec<(String, String)> = self
+            .cut_off
+            .iter()
+            .filter_map(|(&at, json)| {
+                let id = message["content"][at]["id"].as_str()?;
+                Some((id.to_owned(), json.clone()))
+            })
+            .collect();
+        let mut response = Anthropic.decode(message)?;
+        for (cut_id, json) in &calls {
+            for part in &mut response.message.content {
+                if let Part::ToolCall { id, arguments, .. } = part
+                    && id == cut_id
+                {
+                    json.clone_into(arguments);
+                    response.message.replay = None;
+                }
+            }
+        }
+        Ok(response)
+    }
+}
+
+fn append(field: &mut Value, more: &str) {
+    match field {
+        Value::String(text) => text.push_str(more),
+        _ => *field = Value::String(more.to_owned()),
+    }
+}
+
+/// Copies the fields of `update` over `target`.
+fn merge(target: &mut Value, update: Value) {
+    if let Value::Object(update) = update {
+        if !target.is_object() {
+            *target = json!({});
+        }
+        for (key, value) in update {
+            target[key.as_str()] = value;
+        }
     }
 }
 
