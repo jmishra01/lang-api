@@ -17,6 +17,7 @@
 - `ServerProtocol`: `OpenAiChat` and `Anthropic` can decode requests and encode replies and streams.
 - `lang-api-gateway`, a server for OpenAI Chat Completions and Anthropic Messages clients, and
   `Client::protocol_of`.
+- The gateway accepts Anthropic cache breakpoints on blocks; only an Anthropic provider uses them.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.

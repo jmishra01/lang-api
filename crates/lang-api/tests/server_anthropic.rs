@@ -87,12 +87,6 @@ fn what_cannot_be_translated_is_reported() {
     assert_eq!(incoming.untranslated["thinking"]["type"], "adaptive");
 
     let unsupported = [
-        with(
-            "messages",
-            json!([{ "role": "user", "content": [
-                { "type": "text", "text": "a", "cache_control": { "type": "ephemeral" } }
-            ] }]),
-        ),
         with("messages", json!([{ "role": "system", "content": "a" }])),
         with(
             "tools",
@@ -176,4 +170,37 @@ fn a_stream_survives_a_round_trip() {
     assert_eq!(response.message.content, done.message.content);
     assert_eq!(response.finish, FinishReason::ToolCalls);
     assert_eq!(response.usage, done.usage);
+}
+
+#[test]
+fn block_breakpoints_reach_anthropic_alone() {
+    let mark = json!({ "type": "ephemeral" });
+    let system = json!([{ "type": "text", "text": "Be brief.", "cache_control": mark }]);
+    let tools = json!([{ "name": "weather", "input_schema": {}, "cache_control": mark }]);
+    let messages = json!([
+        { "role": "assistant", "content": [{ "type": "tool_use", "id": "1", "name": "weather", "input": {} }] },
+        { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "1", "content": [
+            { "type": "text", "text": "31C", "cache_control": mark }
+        ] }] }
+    ]);
+    let mut body = with("system", system.clone());
+    body["tools"] = tools.clone();
+    body["messages"] = messages.clone();
+
+    let incoming = decode(body).unwrap();
+
+    assert_eq!(incoming.verbatim["system"], system);
+    assert_eq!(incoming.verbatim["tools"], tools);
+    assert_eq!(incoming.verbatim["messages"], messages);
+    let other = OpenAiChat::default().encode("m", &incoming.request).unwrap();
+    assert!(!other.to_string().contains("cache_control"), "{other}");
+
+    // A tool's own data by that name is not a setting.
+    let input = json!([{ "role": "assistant", "content": [
+        { "type": "tool_use", "id": "1", "name": "n", "input": { "cache_control": 1 } }
+    ] }]);
+    assert!(decode(with("messages", input)).unwrap().verbatim.is_empty());
+
+    let wrong = json!([{ "type": "text", "text": "a", "cache_control": { "type": "forever" } }]);
+    assert!(decode(with("system", wrong)).is_err());
 }

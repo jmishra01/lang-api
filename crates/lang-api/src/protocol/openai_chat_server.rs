@@ -73,6 +73,7 @@ impl ServerProtocol for OpenAiChat {
             stream,
             include_usage,
             untranslated,
+            verbatim: Map::new(),
         })
     }
 

@@ -207,15 +207,15 @@ async fn serve(
         .client
         .protocol_of(&incoming.request.model)
         .map_err(|error| Failure::request(&error))?;
-    if !incoming.untranslated.is_empty() {
-        if spoken != codec.name() {
-            let fields: Vec<&str> = incoming.untranslated.keys().map(String::as_str).collect();
-            return Err(Failure::new(
-                StatusCode::BAD_REQUEST,
-                format!("unsupported for this provider: {}", fields.join(", ")),
-            ));
-        }
+    if spoken == codec.name() {
         incoming.request.extra = std::mem::take(&mut incoming.untranslated);
+        incoming.request.extra.append(&mut incoming.verbatim);
+    } else if !incoming.untranslated.is_empty() {
+        let fields: Vec<&str> = incoming.untranslated.keys().map(String::as_str).collect();
+        return Err(Failure::new(
+            StatusCode::BAD_REQUEST,
+            format!("unsupported for this provider: {}", fields.join(", ")),
+        ));
     }
 
     if incoming.stream {

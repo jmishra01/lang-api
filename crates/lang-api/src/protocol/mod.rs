@@ -68,6 +68,11 @@ pub struct Incoming {
     /// them to [`Request::extra`] if the provider speaks this protocol, and refuse the request
     /// otherwise.
     pub untranslated: Map<String, Value>,
+    /// Top-level fields as they arrived, holding settings that [`Request`] has no place for but
+    /// that change only the cost, such as Anthropic's cache breakpoints on blocks. A server
+    /// should move them to [`Request::extra`] if the provider speaks this protocol, where they
+    /// replace the translated fields, and can ignore them otherwise.
+    pub verbatim: Map<String, Value>,
 }
 
 pub trait Protocol: Send + Sync {

@@ -184,3 +184,24 @@ async fn a_configured_key_is_required() {
     );
     assert_eq!(form.status(), 415);
 }
+
+const CLAUDE_REPLY: &str =
+    r#"{"id":"msg_1","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"hi"}],"usage":{}}"#;
+
+#[tokio::test]
+async fn cache_breakpoints_go_only_to_anthropic() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CLAUDE_REPLY), ("200 OK", "", CHAT_REPLY)]);
+    let url = gateway(&provider, None).await;
+    let mut body = ask("claude:m");
+    body["messages"][0]["content"] =
+        json!([{ "type": "text", "text": "hi", "cache_control": { "type": "ephemeral" } }]);
+
+    let claude = post(format!("{url}/messages"), &body).await.status();
+    body["model"] = json!("chat:m");
+    let chat = post(format!("{url}/messages"), &body).await.status();
+
+    assert_eq!((claude.as_u16(), chat.as_u16()), (200, 200));
+    let requests = requests.join().unwrap();
+    assert!(requests[0].contains("cache_control"));
+    assert!(!requests[1].contains("cache_control"));
+}
