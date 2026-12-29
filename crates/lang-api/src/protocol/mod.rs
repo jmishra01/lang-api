@@ -12,27 +12,35 @@ mod anthropic;
 mod anthropic_server;
 #[cfg(feature = "gemini")]
 mod gemini;
+#[cfg(feature = "gemini")]
+mod gemini_server;
 #[cfg(feature = "openai")]
 mod openai;
 #[cfg(feature = "openai")]
 mod openai_chat;
 #[cfg(feature = "openai")]
 mod openai_chat_server;
-#[cfg(any(feature = "openai", feature = "anthropic"))]
+#[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
 mod reverse;
 
 #[cfg(feature = "anthropic")]
 pub use anthropic::Anthropic;
 #[cfg(feature = "gemini")]
 pub use gemini::Gemini;
+#[cfg(feature = "gemini")]
+pub use gemini_server::GenerateContent;
 #[cfg(feature = "openai")]
 pub use openai::OpenAi;
 #[cfg(feature = "openai")]
 pub use openai_chat::OpenAiChat;
 
-/// A protocol run in reverse, for a server that accepts its requests. `OpenAiChat` and
-/// `Anthropic` have this so far.
-pub trait ServerProtocol: Protocol {
+/// A wire format as a server that accepts its requests needs it. `OpenAiChat` and `Anthropic`
+/// are also [`Protocol`]s; `GenerateContent` is only this.
+pub trait ServerProtocol: Send + Sync {
+    /// The [`Protocol::name`] of the providers that speak this format, so that a server knows
+    /// when it can pass on [`Incoming::untranslated`].
+    fn format(&self) -> &'static str;
+
     /// Reads a request body. The model string is taken as it is.
     ///
     /// # Errors

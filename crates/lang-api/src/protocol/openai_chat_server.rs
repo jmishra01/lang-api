@@ -3,10 +3,16 @@
 use serde_json::{Map, Value, json};
 
 use super::reverse::{as_str, invalid, now, only, unsupported};
-use super::{Incoming, OpenAiChat, ServerProtocol, StreamEncoder, array, parse_data_url, parse_effort, string};
+use super::{
+    Incoming, OpenAiChat, Protocol, ServerProtocol, StreamEncoder, array, parse_data_url, parse_effort, string,
+};
 use crate::{Error, Event, FinishReason, Message, Part, Request, Response, Role, Source, Tool};
 
 impl ServerProtocol for OpenAiChat {
+    fn format(&self) -> &'static str {
+        self.name()
+    }
+
     fn decode_request(&self, body: Value) -> Result<Incoming, Error> {
         let Value::Object(mut fields) = body else {
             return Err(Error::Decode("request is not an object".to_owned()));

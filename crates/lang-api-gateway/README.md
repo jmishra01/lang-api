@@ -7,8 +7,9 @@ An early release.
 OPENAI_API_KEY=... ANTHROPIC_API_KEY=... cargo run -p lang-api-gateway
 ```
 
-It serves `POST /v1/chat/completions` (OpenAI) and `POST /v1/messages` (Anthropic), and either can
-call any provider, named as `provider:model`:
+It serves `POST /v1/chat/completions` (OpenAI), `POST /v1/messages` (Anthropic) and
+`POST /v1beta/models/{model}:generateContent` (Gemini, also under `/v1`), and each can call any
+provider, named as `provider:model`:
 
 ```console
 curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \
@@ -16,7 +17,11 @@ curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \
 ```
 
 With an SDK, point its base URL at the gateway: `http://127.0.0.1:4000/v1` for OpenAI's and
-`http://127.0.0.1:4000` for Anthropic's.
+`http://127.0.0.1:4000` for Anthropic's and Google's.
+
+For Gemini clients the gateway offers `generateContent`, which `generate_content` in Google's SDKs
+calls, not the newer Interactions API. Streaming needs `?alt=sse`, and the key goes in
+`x-goog-api-key`, not in the URL.
 
 | Variable | Meaning |
 |---|---|
@@ -29,7 +34,13 @@ before it crosses a network.
 ## What is refused or left out
 
 - A field with no common meaning, such as `top_p`, is passed on only to a provider that speaks the
-  client's format (`openai-chat` or `anthropic`), and is refused otherwise.
+  client's format (`openai-chat` or `anthropic`), and is refused otherwise. No provider speaks
+  `generateContent`, so Gemini clients always get the refusal, for `safetySettings` and `topP`
+  too.
+- From Gemini requests, thoughts and thought signatures in the history, and the described return
+  type of a function, are left out.
+- A Gemini `responseSchema` is closed to other properties. OpenAI also wants every property
+  required, and refuses the schema otherwise.
 - Cache breakpoints on blocks reach an `anthropic` provider. Other providers are served without
   them, so the reply means the same but may cost more.
 - Tokens written to Anthropic's cache are reported as ordinary input tokens.
