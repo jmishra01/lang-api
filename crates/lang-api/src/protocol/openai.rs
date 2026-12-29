@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{Protocol, StreamDecoder, array, index, string};
+use super::{Protocol, StreamDecoder, array, index, openai_rate_limit, string};
 use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Usage};
 
 const NAME: &str = "openai-responses";
@@ -27,13 +27,7 @@ impl Protocol for OpenAi {
     }
 
     fn rate_limit(&self, header: &dyn Fn(&str) -> Option<u64>) -> RateLimit {
-        RateLimit {
-            requests_limit: header("x-ratelimit-limit-requests"),
-            requests_remaining: header("x-ratelimit-remaining-requests"),
-            tokens_limit: header("x-ratelimit-limit-tokens"),
-            tokens_remaining: header("x-ratelimit-remaining-tokens"),
-            retry_after: None,
-        }
+        openai_rate_limit(header)
     }
 
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error> {

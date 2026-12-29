@@ -6,6 +6,13 @@
 //!
 //! They need `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. `OPENAI_MODEL` and `ANTHROPIC_MODEL` pick
 //! another model.
+//!
+//! `openai_chat` runs against OpenAI, or against the server at `OPENAI_CHAT_BASE_URL`:
+//!
+//! ```text
+//! OPENAI_CHAT_BASE_URL=http://localhost:11434/v1 OPENAI_CHAT_MODEL=<model> \
+//!     cargo test -p lang-api --test live openai_chat -- --ignored
+//! ```
 
 #![cfg(all(feature = "openai", feature = "anthropic"))]
 
@@ -39,7 +46,10 @@ async fn smoke(model: &str) {
     assert_eq!(whole.finish, FinishReason::Stop);
     assert!(whole.text().to_lowercase().contains("pong"), "{}", whole.text());
     assert!(whole.usage.input_tokens > 0 && whole.usage.output_tokens > 0);
-    assert!(whole.rate_limit.requests_remaining.is_some(), "{:?}", whole.rate_limit);
+    // Other servers need not send rate-limit headers.
+    if std::env::var("OPENAI_CHAT_BASE_URL").is_err() {
+        assert!(whole.rate_limit.requests_remaining.is_some(), "{:?}", whole.rate_limit);
+    }
 
     let (text, done) = streamed(&client, &common::text(model)).await;
     assert_eq!(text, done.text());
@@ -69,6 +79,12 @@ async fn smoke(model: &str) {
 #[ignore = "calls the real API"]
 async fn openai() {
     smoke(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_chat() {
+    smoke(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
 }
 
 #[tokio::test]

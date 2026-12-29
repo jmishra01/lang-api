@@ -8,11 +8,15 @@ use crate::{Error, Event, RateLimit, Request, Response};
 mod anthropic;
 #[cfg(feature = "openai")]
 mod openai;
+#[cfg(feature = "openai")]
+mod openai_chat;
 
 #[cfg(feature = "anthropic")]
 pub use anthropic::Anthropic;
 #[cfg(feature = "openai")]
 pub use openai::OpenAi;
+#[cfg(feature = "openai")]
+pub use openai_chat::OpenAiChat;
 
 pub trait Protocol: Send + Sync {
     /// Identifies the wire format, so replayed items only go back where they came from.
@@ -55,6 +59,23 @@ pub trait Protocol: Send + Sync {
 pub trait StreamDecoder: Send {
     /// Takes the data of one server-sent event. The reply is complete once this returns [`Event::Done`].
     fn push(&mut self, data: Value) -> Result<Vec<Event>, Error>;
+
+    /// Called at the `[DONE]` marker, for formats that only end their reply there.
+    fn end(&mut self) -> Result<Vec<Event>, Error> {
+        Ok(Vec::new())
+    }
+}
+
+/// Both OpenAI APIs, and many compatible servers, send these.
+#[cfg(feature = "openai")]
+fn openai_rate_limit(header: &dyn Fn(&str) -> Option<u64>) -> RateLimit {
+    RateLimit {
+        requests_limit: header("x-ratelimit-limit-requests"),
+        requests_remaining: header("x-ratelimit-remaining-requests"),
+        tokens_limit: header("x-ratelimit-limit-tokens"),
+        tokens_remaining: header("x-ratelimit-remaining-tokens"),
+        retry_after: None,
+    }
 }
 
 #[cfg(any(feature = "openai", feature = "anthropic"))]

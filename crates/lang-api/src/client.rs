@@ -75,15 +75,27 @@ impl Client {
     }
 
     /// Adds `openai` and `anthropic` for whichever of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` is set.
+    ///
+    /// Also adds `openai-chat`, the Chat Completions API. It is OpenAI's, unless
+    /// `OPENAI_CHAT_BASE_URL` names another server; that one only gets `OPENAI_CHAT_API_KEY`,
+    /// which it may not need.
     pub fn from_env() -> Self {
         #[allow(unused_mut)]
         let mut client = Self::new();
         #[cfg(feature = "openai")]
-        if let Some(key) = env_key("OPENAI_API_KEY") {
+        if let Some(key) = env_value("OPENAI_API_KEY") {
             client = client.provider("openai", crate::protocol::OpenAi, key);
         }
+        #[cfg(feature = "openai")]
+        if let Some(url) = env_value("OPENAI_CHAT_BASE_URL") {
+            let key = env_value("OPENAI_CHAT_API_KEY").unwrap_or_default();
+            let protocol = crate::protocol::OpenAiChat::compatible();
+            client = client.provider_at("openai-chat", protocol, key, url);
+        } else if let Some(key) = env_value("OPENAI_API_KEY") {
+            client = client.provider("openai-chat", crate::protocol::OpenAiChat::default(), key);
+        }
         #[cfg(feature = "anthropic")]
-        if let Some(key) = env_key("ANTHROPIC_API_KEY") {
+        if let Some(key) = env_value("ANTHROPIC_API_KEY") {
             client = client.provider("anthropic", crate::protocol::Anthropic, key);
         }
         client
@@ -175,7 +187,10 @@ impl Client {
         for (name, value) in provider.protocol.headers() {
             request = request.header(*name, *value);
         }
-        request = request.bearer_auth(&provider.api_key);
+        // Local servers often need no key, and some reject an empty one.
+        if !provider.api_key.is_empty() {
+            request = request.bearer_auth(&provider.api_key);
+        }
 
         let mut attempt = 0;
         loop {
@@ -231,6 +246,6 @@ async fn api_error(response: reqwest::Response, rate_limit: RateLimit) -> Error 
 }
 
 #[cfg(any(feature = "openai", feature = "anthropic"))]
-fn env_key(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|key| !key.is_empty())
+fn env_value(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }

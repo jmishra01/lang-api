@@ -51,7 +51,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 
 ## 0.3 Coverage
 
-- [ ] OpenAI Chat Completions codec (covers Ollama, vLLM, Groq, DeepSeek, OpenRouter and others)
+- [x] OpenAI Chat Completions codec (covers Ollama, vLLM, Groq, DeepSeek, OpenRouter and others)
 - [ ] Gemini codec
 - [ ] Image and file input, reasoning controls, prompt caching
 - [ ] Structured output with typed extraction and validation retry

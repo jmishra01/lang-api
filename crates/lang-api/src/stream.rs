@@ -63,7 +63,9 @@ impl EventStream {
                 return Ok(event);
             }
             if let Some(data) = self.sse.next_data() {
-                if data != "[DONE]" {
+                if data == "[DONE]" {
+                    self.queue.extend(self.decoder.end()?);
+                } else {
                     let data: Value = serde_json::from_str(&data)
                         .map_err(|error| Error::Decode(format!("event that is not JSON: {error}")))?;
                     self.queue.extend(self.decoder.push(data)?);

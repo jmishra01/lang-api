@@ -9,7 +9,7 @@ mod server;
 use std::fs;
 use std::path::Path;
 
-use lang_api::protocol::{Anthropic, OpenAi, Protocol};
+use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat, Protocol};
 use lang_api::{Client, Event, FinishReason, Part, Response};
 
 fn recording(provider: &str, file: &str) -> String {
@@ -99,6 +99,11 @@ async fn replay(provider: &str, protocol: impl Protocol + Copy + 'static) {
 #[tokio::test]
 async fn openai() {
     replay("openai", OpenAi).await;
+}
+
+#[tokio::test]
+async fn openai_chat() {
+    replay("openai-chat", OpenAiChat::default()).await;
 }
 
 #[tokio::test]

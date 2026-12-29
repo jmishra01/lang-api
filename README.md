@@ -2,7 +2,7 @@
 
 One API for many LLM providers, with a gateway and agents to follow. Written in Rust.
 
-**Status: early.** OpenAI (Responses API) and Anthropic (Messages API) work for text and tool calls, streamed or not.
+**Status: early.** OpenAI (Responses and Chat Completions APIs) and Anthropic (Messages API) work for text and tool calls, streamed or not.
 Everything else is in the [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
 This page describes the main branch (0.2, unreleased); 0.1.0 on crates.io has a different, OpenAI-only API.
 
@@ -37,6 +37,25 @@ Change the model string to `openai:gpt-4o-mini` and the same program uses OpenAI
   (`Client::timeout`). `Response` and `Error::Api` carry the provider's `RateLimit`.
 - Provider-only settings: put them in `Request::extra`.
 - A setting a provider cannot express returns `Error::Unsupported`.
+
+## Other servers
+
+`OpenAiChat` speaks Chat Completions, so it reaches Ollama, vLLM, Groq, DeepSeek, OpenRouter and other compatible servers:
+
+```rust,ignore
+use lang_api::protocol::OpenAiChat;
+
+let ollama = OpenAiChat::compatible();
+let client = Client::new().provider_at("ollama", ollama, "", "http://localhost:11434/v1");
+let request = Request::new("ollama:<model>").user("Hello");
+```
+
+`Client::from_env` (and so the CLI) adds an `openai-chat` provider. It points at OpenAI, or at `OPENAI_CHAT_BASE_URL`
+if that is set, sending only `OPENAI_CHAT_API_KEY` there.
+
+```bash
+OPENAI_CHAT_BASE_URL=http://localhost:11434/v1 cargo run -p lang-api-cli -- prompt openai-chat:<model> "Say hello"
+```
 
 ## CLI
 

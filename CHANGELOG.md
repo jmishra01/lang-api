@@ -4,6 +4,8 @@
 
 - **Breaking:** `lang-api-openai` is folded into `lang-api`; `lang_api::openai::Client` is replaced by `lang_api::Client`.
 - Shared request and response types, with OpenAI and Anthropic support.
+- OpenAI Chat Completions codec, `OpenAiChat`, for OpenAI and compatible servers; `openai-chat` in the CLI.
+- Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.
 - `Client::timeout`, and rate-limit counts on `Response` and `Error::Api`.
