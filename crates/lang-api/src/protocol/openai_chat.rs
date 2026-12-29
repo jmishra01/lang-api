@@ -44,6 +44,9 @@ impl Protocol for OpenAiChat {
 
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error> {
         // Caching is automatic, so only the other choices are a problem.
+        if request.fallback.is_some() {
+            return Err(Error::Unsupported("a fallback model for refusals".to_owned()));
+        }
         match request.cache {
             None | Some(Cache::On) => {}
             Some(Cache::Off) => return Err(Error::Unsupported("turning prompt caching off".to_owned())),

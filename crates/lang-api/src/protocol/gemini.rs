@@ -89,6 +89,9 @@ impl Protocol for Gemini {
         if let Some(schema) = &request.schema {
             body["response_format"] = json!({ "type": "text", "mime_type": "application/json", "schema": schema });
         }
+        if request.fallback.is_some() {
+            return Err(Error::Unsupported("a fallback model for refusals".to_owned()));
+        }
         match request.cache {
             // Caching is automatic.
             None | Some(Cache::On) => {}

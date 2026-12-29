@@ -55,7 +55,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 - [ ] Gemini codec
 - [x] Image and file input, reasoning controls, prompt caching
 - [x] Structured output with typed extraction and validation retry
-- [ ] Refusal fallback options
+- [x] Refusal fallback options
 - [ ] Bedrock, Vertex and Azure
 
 ## 0.4 Gateway

@@ -18,7 +18,7 @@
 
 mod common;
 
-use lang_api::{Cache, Client, Effort, Event, FinishReason, Message, Part, Request, Response, Role, Source};
+use lang_api::{Cache, Client, Effort, Event, Fallback, FinishReason, Message, Part, Request, Response, Role, Source};
 
 fn model(provider: &str, variable: &str, default: &str) -> String {
     let name = std::env::var(variable).unwrap_or_else(|_| default.to_owned());
@@ -289,4 +289,13 @@ async fn anthropic_extract() {
 #[ignore = "calls the real API"]
 async fn gemini_extract() {
     extract(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
+}
+
+/// The beta header and the setting are accepted. A refusal cannot be provoked on purpose.
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn anthropic_fallback() {
+    let model = model("anthropic", "ANTHROPIC_FALLBACK_MODEL", "claude-sonnet-5-6");
+    let request = common::text(&model).fallback(Fallback::Default);
+    Client::from_env().send(&request).await.unwrap();
 }

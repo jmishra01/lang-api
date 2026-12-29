@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use super::{Protocol, StreamDecoder, array, base64, index, string};
 use crate::{
-    Cache, Effort, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
+    Cache, Effort, Error, Event, Fallback, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role,
+    Source, Usage,
 };
 
 const NAME: &str = "anthropic-messages";
@@ -31,6 +32,21 @@ impl Protocol for Anthropic {
 
     fn headers(&self) -> &'static [(&'static str, &'static str)] {
         &[("anthropic-version", "2026-10-21")]
+    }
+
+    /// Fallbacks are in beta, and so is sending back a turn that one answered.
+    fn body_headers(&self, body: &Value) -> &'static [(&'static str, &'static str)] {
+        let replayed = body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|message| message["content"].as_array().into_iter().flatten())
+            .any(|block| block["type"] == "fallback");
+        if replayed || !body["fallbacks"].is_null() {
+            &[("anthropic-beta", "server-side-fallback-2026-07-01")]
+        } else {
+            &[]
+        }
     }
 
     fn stream_decoder(&self) -> Box<dyn StreamDecoder> {
@@ -98,6 +114,13 @@ impl Protocol for Anthropic {
                 body["output_config"]["effort"] = json!(level);
             }
         }
+        match &request.fallback {
+            None => {}
+            Some(Fallback::Default) => body["fallbacks"] = json!("default"),
+            Some(Fallback::Models(models)) => {
+                body["fallbacks"] = models.iter().map(|model| json!({ "model": model })).collect();
+            }
+        }
         if !request.tools.is_empty() {
             body["tools"] = request
                 .tools
@@ -128,7 +151,7 @@ impl Protocol for Anthropic {
                     name: string(block, "name")?,
                     arguments: block["input"].to_string(),
                 }),
-                // Thinking and server tool blocks stay in `replay` and `raw`.
+                // Thinking, fallback and server tool blocks stay in `replay` and `raw`.
                 _ => {}
             }
         }
@@ -200,6 +223,8 @@ impl StreamDecoder for Decoder {
                             events.push(Event::Text(text.to_owned()));
                         }
                     }
+                    // Another model takes over from here.
+                    Some("fallback") => self.message["model"] = block["to"]["model"].clone(),
                     _ => {}
                 }
                 self.blocks.push(block);
