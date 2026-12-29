@@ -87,7 +87,8 @@ cargo test -p lang-api --test live openai -- --ignored
 `OpenAiChat` and `Anthropic` are also a `ServerProtocol`, which reads requests and writes replies in its format.
 
 Each provider is a `Protocol`: a pure translation between shared types and one wire format, with no HTTP in it.
-The client uses it in one direction today. The planned gateway will use the same code to accept requests in those formats.
+The client uses it in one direction. The [gateway](crates/lang-api-gateway/README.md) uses the same code
+in the other, to accept requests in the OpenAI Chat Completions and Anthropic Messages formats.
 
 | Crate | Role |
 |---|---|

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/lang-api", "crates/lang-api-cli"]
+members = ["crates/lang-api", "crates/lang-api-cli", "crates/lang-api-gateway"]
 
 [workspace.package]
 version = "0.2.0"
@@ -11,7 +11,9 @@ repository = "https://github.com/jmishra01/lang-api"
 
 [workspace.dependencies]
 lang-api = { path = "crates/lang-api", version = "0.2.0" }
+axum = "0.8.9"
 base64 = "0.22"
+futures-util = "0.3.34"
 schemars = "1"
 reqwest = { version = "0.13.5", features = ["json"] }
 tokio = "1.55.0"
