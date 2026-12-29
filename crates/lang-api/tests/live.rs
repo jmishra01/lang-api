@@ -18,7 +18,7 @@
 
 mod common;
 
-use lang_api::{Client, Event, FinishReason, Message, Part, Request, Response, Role, Source};
+use lang_api::{Client, Effort, Event, FinishReason, Message, Part, Request, Response, Role, Source};
 
 fn model(provider: &str, variable: &str, default: &str) -> String {
     let name = std::env::var(variable).unwrap_or_else(|_| default.to_owned());
@@ -146,4 +146,36 @@ async fn anthropic() {
 #[ignore = "calls the real API"]
 async fn gemini() {
     smoke(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
+}
+
+/// The setting is accepted by a model that reasons.
+async fn reasoning(model: &str) {
+    let mut request = common::text(model).effort(Effort::Low);
+    request.max_output_tokens = Some(2000);
+    let reply = Client::from_env().send(&request).await.unwrap();
+    assert!(reply.text().to_lowercase().contains("pong"), "{}", reply.text());
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_reasoning() {
+    reasoning(&model("openai", "OPENAI_REASONING_MODEL", "gpt-6-luna")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_chat_reasoning() {
+    reasoning(&model("openai-chat", "OPENAI_CHAT_REASONING_MODEL", "gpt-6-luna")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn anthropic_reasoning() {
+    reasoning(&model("anthropic", "ANTHROPIC_MODEL", "claude-haiku-5-5")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn gemini_reasoning() {
+    reasoning(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
 }

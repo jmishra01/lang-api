@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{Protocol, StreamDecoder, array, base64, index, string};
-use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage};
+use crate::{
+    Effort, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
+};
 
 const NAME: &str = "gemini-interactions";
 
@@ -71,6 +73,18 @@ impl Protocol for Gemini {
         }
         if let Some(temperature) = request.temperature {
             body["generation_config"]["temperature"] = json!(temperature);
+        }
+        if let Some(effort) = request.effort {
+            let level = match effort {
+                Effort::Minimal => "minimal",
+                Effort::Low => "low",
+                Effort::Medium => "medium",
+                Effort::High => "high",
+                Effort::XHigh => "xhigh",
+                Effort::Off => return Err(Error::Unsupported("turning reasoning off".to_owned())),
+                Effort::Max => return Err(Error::Unsupported("max effort".to_owned())),
+            };
+            body["generation_config"]["thinking_level"] = json!(level);
         }
         if !request.tools.is_empty() {
             body["tools"] = request

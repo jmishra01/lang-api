@@ -1,5 +1,5 @@
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
-use lang_api::{Error, Event, FinishReason, Message, Part, Request, Response, Role, Source, Tool, Usage};
+use lang_api::{Effort, Error, Event, FinishReason, Message, Part, Request, Response, Role, Source, Tool, Usage};
 use serde_json::{Value, json};
 
 fn weather_request() -> Request {
@@ -581,4 +581,46 @@ fn media_a_protocol_cannot_express_is_an_error() {
 fn debug_output_leaves_out_the_data() {
     let source = Source::bytes("image/png", vec![7; 1000]);
     assert_eq!(format!("{source:?}"), r#"Bytes { media_type: "image/png", len: 1000 }"#);
+}
+
+#[test]
+fn effort_goes_to_each_protocols_own_field() {
+    let mut request = weather_request().effort(Effort::Low);
+    request.max_output_tokens = Some(50);
+
+    assert_eq!(
+        OpenAi.encode("m", &request).unwrap()["reasoning"],
+        json!({ "effort": "low" })
+    );
+    assert_eq!(
+        OpenAiChat::default().encode("m", &request).unwrap()["reasoning_effort"],
+        "low"
+    );
+    assert_eq!(
+        Anthropic.encode("m", &request).unwrap()["output_config"],
+        json!({ "effort": "low" })
+    );
+    assert_eq!(
+        Gemini.encode("m", &request).unwrap()["generation_config"],
+        json!({ "max_output_tokens": 50, "thinking_level": "low" })
+    );
+
+    let off = weather_request().effort(Effort::Off);
+    assert_eq!(OpenAi.encode("m", &off).unwrap()["reasoning"]["effort"], "none");
+    let body = Anthropic.encode("m", &off).unwrap();
+    assert_eq!(body["thinking"], json!({ "type": "disabled" }));
+    assert!(body.get("output_config").is_none());
+}
+
+#[test]
+fn an_effort_a_protocol_lacks_is_an_error() {
+    let cases: [(&dyn Protocol, Effort); 3] = [
+        (&Anthropic, Effort::Minimal),
+        (&Gemini, Effort::Off),
+        (&Gemini, Effort::Max),
+    ];
+    for (protocol, effort) in cases {
+        let result = protocol.encode("m", &weather_request().effort(effort));
+        assert!(matches!(result, Err(Error::Unsupported(_))), "{effort:?}");
+    }
 }

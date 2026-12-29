@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{Protocol, StreamDecoder, array, data_url, file_name, index, openai_rate_limit, string};
+use super::{Protocol, StreamDecoder, array, data_url, file_name, index, openai_effort, openai_rate_limit, string};
 use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage};
 
 const NAME: &str = "openai-chat";
@@ -59,6 +59,9 @@ impl Protocol for OpenAiChat {
         }
         if let Some(temperature) = request.temperature {
             body["temperature"] = json!(temperature);
+        }
+        if let Some(effort) = request.effort {
+            body["reasoning_effort"] = json!(openai_effort(effort));
         }
         if !request.tools.is_empty() {
             body["tools"] = request
