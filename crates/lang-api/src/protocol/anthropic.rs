@@ -79,6 +79,9 @@ impl Protocol for Anthropic {
         if let Some(breakpoint) = breakpoint {
             body["cache_control"] = breakpoint;
         }
+        if let Some(schema) = &request.schema {
+            body["output_config"]["format"] = json!({ "type": "json_schema", "schema": schema });
+        }
         match request.effort {
             None => {}
             // Turning thinking off is a setting of its own here.
@@ -92,7 +95,7 @@ impl Protocol for Anthropic {
                     Effort::XHigh => "xhigh",
                     _ => "max",
                 };
-                body["output_config"] = json!({ "effort": level });
+                body["output_config"]["effort"] = json!(level);
             }
         }
         if !request.tools.is_empty() {

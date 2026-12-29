@@ -16,6 +16,13 @@ pub struct Request {
     pub tools: Vec<Tool>,
     /// How hard the model should think before answering. Unset leaves the model's default.
     pub effort: Option<Effort>,
+    /// JSON Schema that the reply's text must follow. Check [`Response::finish`] before parsing it:
+    /// a refusal or a reply cut off at the output limit need not match.
+    ///
+    /// What a schema may contain differs between providers. For all of them to take it, make the
+    /// root an object, and give every object `additionalProperties: false` and all of its
+    /// properties in `required`.
+    pub schema: Option<Value>,
     /// Whether to cache the prompt for later requests that start the same way. Unset leaves the
     /// provider's default, which for Anthropic is not to.
     pub cache: Option<Cache>,
@@ -48,6 +55,11 @@ impl Request {
 
     pub fn effort(mut self, effort: Effort) -> Self {
         self.effort = Some(effort);
+        self
+    }
+
+    pub fn schema(mut self, schema: Value) -> Self {
+        self.schema = Some(schema);
         self
     }
 

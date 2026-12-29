@@ -68,6 +68,12 @@ impl Protocol for OpenAiChat {
         if let Some(temperature) = request.temperature {
             body["temperature"] = json!(temperature);
         }
+        if let Some(schema) = &request.schema {
+            body["response_format"] = json!({
+                "type": "json_schema",
+                "json_schema": { "name": "response", "schema": schema, "strict": true },
+            });
+        }
         if let Some(effort) = request.effort {
             body["reasoning_effort"] = json!(openai_effort(effort));
         }

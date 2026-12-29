@@ -86,6 +86,9 @@ impl Protocol for Gemini {
             };
             body["generation_config"]["thinking_level"] = json!(level);
         }
+        if let Some(schema) = &request.schema {
+            body["response_format"] = json!({ "type": "text", "mime_type": "application/json", "schema": schema });
+        }
         match request.cache {
             // Caching is automatic.
             None | Some(Cache::On) => {}

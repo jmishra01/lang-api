@@ -668,3 +668,29 @@ fn automatic_caches_take_only_what_they_can_express() {
         assert!(matches!(protocol.encode("m", &off), Err(Error::Unsupported(_))));
     }
 }
+
+#[test]
+fn a_schema_goes_to_each_protocols_own_field() {
+    let schema = json!({ "type": "object", "properties": {}, "required": [], "additionalProperties": false });
+    let request = weather_request().schema(schema.clone()).effort(Effort::Low);
+    let named = json!({ "name": "response", "schema": schema, "strict": true });
+
+    let format = &OpenAi.encode("m", &request).unwrap()["text"]["format"];
+    assert_eq!(format["type"], "json_schema");
+    assert_eq!(format["schema"], named["schema"]);
+    assert_eq!(format["strict"], true);
+    let body = OpenAiChat::default().encode("m", &request).unwrap();
+    assert_eq!(
+        body["response_format"],
+        json!({ "type": "json_schema", "json_schema": named })
+    );
+    // Anthropic keeps the effort in the same object.
+    assert_eq!(
+        Anthropic.encode("m", &request).unwrap()["output_config"],
+        json!({ "effort": "low", "format": { "type": "json_schema", "schema": schema } })
+    );
+    assert_eq!(
+        Gemini.encode("m", &request).unwrap()["response_format"],
+        json!({ "type": "text", "mime_type": "application/json", "schema": schema })
+    );
+}

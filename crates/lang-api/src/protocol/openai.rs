@@ -53,6 +53,11 @@ impl Protocol for OpenAi {
         if let Some(temperature) = request.temperature {
             body["temperature"] = json!(temperature);
         }
+        if let Some(schema) = &request.schema {
+            body["text"] = json!({
+                "format": { "type": "json_schema", "name": "response", "schema": schema, "strict": true },
+            });
+        }
         if let Some(effort) = request.effort {
             body["reasoning"] = json!({ "effort": openai_effort(effort) });
         }
