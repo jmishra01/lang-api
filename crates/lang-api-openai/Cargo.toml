@@ -1,0 +1,18 @@
+[package]
+name = "lang-api-openai"
+description = "OpenAI adapter for lang-api (early release)"
+readme = "README.md"
+keywords = ["llm", "ai", "openai", "api"]
+categories = ["api-bindings"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+reqwest.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

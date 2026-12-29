@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/lang-api", "crates/lang-api-cli", "crates/lang-api-openai"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/jmishra01/lang-api"
+
+[workspace.dependencies]
+lang-api = { path = "crates/lang-api", version = "0.1.0" }
+lang-api-openai = { path = "crates/lang-api-openai", version = "0.1.0" }
+reqwest = { version = "0.13.5", features = ["json"] }
+tokio = { version = "1.55.0", features = ["full"] }
+serde = { version = "1.0.230", features = ["derive"]}
+serde_json = { version = "1.0.157", features = ["std"] }

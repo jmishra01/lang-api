@@ -1,0 +1,5 @@
+/target
+.idea/
+.env
+# local copies of the OpenAI spec
+/openai-openapi.*

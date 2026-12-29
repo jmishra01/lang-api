@@ -1,0 +1,20 @@
+[package]
+name = "lang-api-cli"
+description = "Command line interface for lang-api (early release)"
+readme = "README.md"
+keywords = ["llm", "ai", "openai", "cli"]
+categories = ["command-line-utilities"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "lang-api"
+path = "src/main.rs"
+
+[dependencies]
+lang-api.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

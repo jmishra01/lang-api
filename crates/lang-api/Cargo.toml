@@ -1,0 +1,18 @@
+[package]
+name = "lang-api"
+description = "One API for many LLM providers (early release)"
+readme = "../../README.md"
+keywords = ["llm", "ai", "openai", "agent", "api"]
+categories = ["api-bindings"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["openai"]
+openai = ["dep:lang-api-openai"]
+
+[dependencies]
+lang-api-openai = { workspace = true, optional = true }
