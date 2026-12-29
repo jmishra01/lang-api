@@ -53,7 +53,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 
 - [x] OpenAI Chat Completions codec (covers Ollama, vLLM, Groq, DeepSeek, OpenRouter and others)
 - [ ] Gemini codec
-- [ ] Image and file input, reasoning controls, prompt caching
+- [x] Image and file input, reasoning controls, prompt caching
 - [ ] Structured output with typed extraction and validation retry
 - [ ] Refusal fallback options
 - [ ] Bedrock, Vertex and Azure

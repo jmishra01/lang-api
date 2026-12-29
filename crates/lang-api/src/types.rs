@@ -16,6 +16,9 @@ pub struct Request {
     pub tools: Vec<Tool>,
     /// How hard the model should think before answering. Unset leaves the model's default.
     pub effort: Option<Effort>,
+    /// Whether to cache the prompt for later requests that start the same way. Unset leaves the
+    /// provider's default, which for Anthropic is not to.
+    pub cache: Option<Cache>,
     /// Provider-specific fields, merged into the body last. They override generated fields.
     pub extra: Map<String, Value>,
 }
@@ -48,6 +51,11 @@ impl Request {
         self
     }
 
+    pub fn cache(mut self, cache: Cache) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+
     pub fn tool(mut self, tool: Tool) -> Self {
         self.tools.push(tool);
         self
@@ -71,6 +79,21 @@ pub enum Effort {
     XHigh,
     /// Gemini has no such level.
     Max,
+}
+
+/// Prompt caching. A provider reuses a cached start of a prompt for less than it charges to read
+/// it again; [`Usage::cached_input_tokens`] says how much was reused.
+///
+/// Providers only cache prompts above a minimum length, some thousands of tokens or fewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cache {
+    /// Do not write to the cache. OpenAI cannot express this. Gemini may still read from it.
+    Off,
+    /// Cache for as long as the provider does by default. OpenAI and Gemini do this unasked.
+    /// Anthropic charges more for the request that writes the cache.
+    On,
+    /// Cache for an hour, which only Anthropic can express. It charges still more to write.
+    Hour,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

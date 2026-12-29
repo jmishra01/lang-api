@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::{Protocol, StreamDecoder, array, base64, index, string};
 use crate::{
-    Effort, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
+    Cache, Effort, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
 };
 
 const NAME: &str = "anthropic-messages";
@@ -63,8 +63,21 @@ impl Protocol for Anthropic {
             "max_tokens": request.max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
             "messages": messages,
         });
+        let breakpoint = match request.cache {
+            None | Some(Cache::Off) => None,
+            Some(Cache::On) => Some(json!({ "type": "ephemeral" })),
+            Some(Cache::Hour) => Some(json!({ "type": "ephemeral", "ttl": "1h" })),
+        };
         if let Some(system) = &request.system {
-            body["system"] = json!(system);
+            body["system"] = match &breakpoint {
+                // The top-level breakpoint is at the end of the messages. One here too lets
+                // requests with other messages reuse the system prompt and tools.
+                Some(breakpoint) => json!([{ "type": "text", "text": system, "cache_control": breakpoint }]),
+                None => json!(system),
+            };
+        }
+        if let Some(breakpoint) = breakpoint {
+            body["cache_control"] = breakpoint;
         }
         match request.effort {
             None => {}

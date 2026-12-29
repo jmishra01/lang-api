@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::{Protocol, StreamDecoder, array, base64, index, string};
 use crate::{
-    Effort, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
+    Cache, Effort, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
 };
 
 const NAME: &str = "gemini-interactions";
@@ -85,6 +85,12 @@ impl Protocol for Gemini {
                 Effort::Max => return Err(Error::Unsupported("max effort".to_owned())),
             };
             body["generation_config"]["thinking_level"] = json!(level);
+        }
+        match request.cache {
+            // Caching is automatic.
+            None | Some(Cache::On) => {}
+            Some(Cache::Off) => body["cache_control"] = json!({ "mode": "off" }),
+            Some(Cache::Hour) => return Err(Error::Unsupported("a one hour prompt cache".to_owned())),
         }
         if !request.tools.is_empty() {
             body["tools"] = request
