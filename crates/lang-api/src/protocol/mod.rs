@@ -8,6 +8,8 @@ use crate::{Error, Event, RateLimit, Request, Response};
 
 #[cfg(feature = "anthropic")]
 mod anthropic;
+#[cfg(feature = "anthropic")]
+mod anthropic_server;
 #[cfg(feature = "gemini")]
 mod gemini;
 #[cfg(feature = "openai")]
@@ -16,6 +18,8 @@ mod openai;
 mod openai_chat;
 #[cfg(feature = "openai")]
 mod openai_chat_server;
+#[cfg(any(feature = "openai", feature = "anthropic"))]
+mod reverse;
 
 #[cfg(feature = "anthropic")]
 pub use anthropic::Anthropic;
@@ -26,8 +30,8 @@ pub use openai::OpenAi;
 #[cfg(feature = "openai")]
 pub use openai_chat::OpenAiChat;
 
-/// A protocol run in reverse, for a server that accepts its requests. Only
-/// `OpenAiChat` has this so far.
+/// A protocol run in reverse, for a server that accepts its requests. `OpenAiChat` and
+/// `Anthropic` have this so far.
 pub trait ServerProtocol: Protocol {
     /// Reads a request body. The model string is taken as it is.
     ///

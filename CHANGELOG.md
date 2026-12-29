@@ -14,7 +14,7 @@
 - **Breaking:** `Error` has a new variant, `Extract`.
 - `Request::fallback` asks Anthropic for another model on a refusal. Thinking and tool calls of the
   model that declined are left out of the reply.
-- `ServerProtocol`: `OpenAiChat` can decode requests and encode replies and streams.
+- `ServerProtocol`: `OpenAiChat` and `Anthropic` can decode requests and encode replies and streams.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.
