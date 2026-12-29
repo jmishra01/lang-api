@@ -84,6 +84,8 @@ cargo test -p lang-api --test live openai -- --ignored
 
 ## Design
 
+`OpenAiChat` is also a `ServerProtocol`, which reads requests and writes replies in its format.
+
 Each provider is a `Protocol`: a pure translation between shared types and one wire format, with no HTTP in it.
 The client uses it in one direction today. The planned gateway will use the same code to accept requests in those formats.
 

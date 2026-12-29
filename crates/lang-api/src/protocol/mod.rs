@@ -1,9 +1,9 @@
 //! Wire formats. A protocol only translates; [`Client`](crate::Client) does the HTTP.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 #[cfg(feature = "openai")]
-use crate::Effort;
+use crate::{Effort, Source};
 use crate::{Error, Event, RateLimit, Request, Response};
 
 #[cfg(feature = "anthropic")]
@@ -14,6 +14,8 @@ mod gemini;
 mod openai;
 #[cfg(feature = "openai")]
 mod openai_chat;
+#[cfg(feature = "openai")]
+mod openai_chat_server;
 
 #[cfg(feature = "anthropic")]
 pub use anthropic::Anthropic;
@@ -23,6 +25,46 @@ pub use gemini::Gemini;
 pub use openai::OpenAi;
 #[cfg(feature = "openai")]
 pub use openai_chat::OpenAiChat;
+
+/// A protocol run in reverse, for a server that accepts its requests. Only
+/// `OpenAiChat` has this so far.
+pub trait ServerProtocol: Protocol {
+    /// Reads a request body. The model string is taken as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] for content that [`Request`] cannot hold, and [`Error::Decode`] for
+    /// a body of the wrong shape. Top-level fields it cannot hold are in
+    /// [`Incoming::untranslated`] instead.
+    fn decode_request(&self, body: Value) -> Result<Incoming, Error>;
+
+    /// Builds the body of a whole reply. Items only the provider that answered understands, such
+    /// as reasoning, have no place in it.
+    fn encode_response(&self, response: &Response) -> Result<Value, Error>;
+
+    /// State for encoding one streamed reply.
+    fn stream_encoder(&self, incoming: &Incoming) -> Box<dyn StreamEncoder>;
+}
+
+/// Turns [`Event`]s into the data of server-sent events. The server frames them, and writes any
+/// end marker the format has.
+pub trait StreamEncoder: Send {
+    fn push(&mut self, event: &Event) -> Result<Vec<Value>, Error>;
+}
+
+/// A decoded request.
+#[derive(Debug, Clone)]
+pub struct Incoming {
+    pub request: Request,
+    /// Whether the reply should be streamed.
+    pub stream: bool,
+    /// Whether a streamed reply should end with the usage.
+    pub include_usage: bool,
+    /// Top-level fields that [`Request`] has no place for. A server must not ignore them: move
+    /// them to [`Request::extra`] if the provider speaks this protocol, and refuse the request
+    /// otherwise.
+    pub untranslated: Map<String, Value>,
+}
 
 pub trait Protocol: Send + Sync {
     /// Identifies the wire format, so replayed items only go back where they came from.
@@ -151,4 +193,37 @@ fn openai_effort(effort: Effort) -> &'static str {
         Effort::XHigh => "xhigh",
         Effort::Max => "max",
     }
+}
+
+/// The reverse of [`data_url`]. `None` is an ordinary URL.
+#[cfg(feature = "openai")]
+fn parse_data_url(url: &str) -> Result<Option<Source>, Error> {
+    use base64::Engine as _;
+
+    let Some(rest) = url.strip_prefix("data:") else {
+        return Ok(None);
+    };
+    let (media_type, data) = rest
+        .split_once(";base64,")
+        .ok_or_else(|| Error::Unsupported("a data URL that is not base64".to_owned()))?;
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|error| Error::Decode(format!("data URL: {error}")))?;
+    Ok(Some(Source::bytes(media_type, data)))
+}
+
+#[cfg(feature = "openai")]
+fn parse_effort(level: &str) -> Result<Effort, Error> {
+    [
+        Effort::Off,
+        Effort::Minimal,
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::XHigh,
+        Effort::Max,
+    ]
+    .into_iter()
+    .find(|&effort| openai_effort(effort) == level)
+    .ok_or_else(|| Error::Decode(format!("unknown reasoning effort {level:?}")))
 }
