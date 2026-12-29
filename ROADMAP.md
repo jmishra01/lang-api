@@ -47,7 +47,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 - [ ] Streaming with a common event type
 - [ ] Retries with backoff, rate-limit headers, configurable timeout
 - [ ] Recorded-response tests, then a live smoke test per provider
-- [ ] CI: fmt, clippy, test, each feature alone, minimum Rust version
+- [x] CI: fmt, clippy, test, each feature alone, minimum Rust version
 
 ## 0.3 Coverage
 
