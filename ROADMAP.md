@@ -45,7 +45,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 - [x] OpenAI Responses and Anthropic Messages codecs
 - [x] `provider:model` routing, custom base URLs, pass-through fields
 - [x] Streaming with a common event type
-- [ ] Retries with backoff, rate-limit headers, configurable timeout
+- [x] Retries with backoff, rate-limit headers, configurable timeout
 - [ ] Recorded-response tests, then a live smoke test per provider
 - [x] CI: fmt, clippy, test, each feature alone, minimum Rust version
 

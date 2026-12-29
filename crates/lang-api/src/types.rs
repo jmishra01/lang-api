@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::{Map, Value};
 
 /// A request that any provider can be asked to serve.
@@ -128,6 +130,8 @@ pub struct Response {
     pub message: Message,
     pub finish: FinishReason,
     pub usage: Usage,
+    /// What the provider's headers said about your limits. [`Client`](crate::Client) fills it in.
+    pub rate_limit: RateLimit,
     /// The full body as received.
     pub raw: Value,
 }
@@ -162,4 +166,15 @@ pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_input_tokens: u64,
+}
+
+/// Limits reported in a reply's headers. A field is `None` if the provider did not send it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RateLimit {
+    pub requests_limit: Option<u64>,
+    pub requests_remaining: Option<u64>,
+    pub tokens_limit: Option<u64>,
+    pub tokens_remaining: Option<u64>,
+    /// How long the provider asked callers to wait before trying again.
+    pub retry_after: Option<Duration>,
 }

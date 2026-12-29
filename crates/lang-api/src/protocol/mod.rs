@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::{Error, Event, Request, Response};
+use crate::{Error, Event, RateLimit, Request, Response};
 
 #[cfg(feature = "anthropic")]
 mod anthropic;
@@ -26,6 +26,13 @@ pub trait Protocol: Send + Sync {
     /// Fixed headers. The client adds the API key as a bearer token.
     fn headers(&self) -> &'static [(&'static str, &'static str)] {
         &[]
+    }
+
+    /// Reads the provider's rate-limit headers. `header` returns one as a number.
+    ///
+    /// [`RateLimit::retry_after`] is a standard header, so the client fills that in.
+    fn rate_limit(&self, _header: &dyn Fn(&str) -> Option<u64>) -> RateLimit {
+        RateLimit::default()
     }
 
     /// Builds the request body. `model` is the model string without the provider prefix.

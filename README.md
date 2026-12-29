@@ -33,6 +33,8 @@ Change the model string to `openai:gpt-4o-mini` and the same program uses OpenAI
 
 - Streaming: `Client::stream` returns `Event`s; the last one, `Event::Done`, carries the same `Response` as `send`.
 - Tools: add them with `Request::tool`, answer a call with `Message::tool_result`.
+- Failures: connection errors, 429 and 5xx are retried twice (`Client::max_retries`), each attempt limited to 10 minutes
+  (`Client::timeout`). `Response` and `Error::Api` carry the provider's `RateLimit`.
 - Provider-only settings: put them in `Request::extra`.
 - A setting a provider cannot express returns `Error::Unsupported`.
 

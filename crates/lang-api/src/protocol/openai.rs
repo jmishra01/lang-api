@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{Protocol, StreamDecoder, array, index, string};
-use crate::{Error, Event, FinishReason, Message, Part, Replay, Request, Response, Role, Usage};
+use crate::{Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Usage};
 
 const NAME: &str = "openai-responses";
 
@@ -24,6 +24,16 @@ impl Protocol for OpenAi {
 
     fn stream_decoder(&self) -> Box<dyn StreamDecoder> {
         Box::new(Decoder)
+    }
+
+    fn rate_limit(&self, header: &dyn Fn(&str) -> Option<u64>) -> RateLimit {
+        RateLimit {
+            requests_limit: header("x-ratelimit-limit-requests"),
+            requests_remaining: header("x-ratelimit-remaining-requests"),
+            tokens_limit: header("x-ratelimit-limit-tokens"),
+            tokens_remaining: header("x-ratelimit-remaining-tokens"),
+            retry_after: None,
+        }
     }
 
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error> {
@@ -67,6 +77,7 @@ impl Protocol for OpenAi {
         if status == "failed" {
             return Err(Error::Api {
                 status: 200,
+                rate_limit: RateLimit::default(),
                 body: body["error"].to_string(),
             });
         }
@@ -129,6 +140,7 @@ impl Protocol for OpenAi {
                 output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
                 cached_input_tokens: usage["input_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0),
             },
+            rate_limit: RateLimit::default(),
             raw: body,
         })
     }
@@ -161,6 +173,7 @@ impl StreamDecoder for Decoder {
             "error" => {
                 return Err(Error::Api {
                     status: 200,
+                    rate_limit: RateLimit::default(),
                     body: data.to_string(),
                 });
             }

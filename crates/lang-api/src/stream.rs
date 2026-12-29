@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::protocol::StreamDecoder;
 use crate::sse::Sse;
-use crate::{Error, Response};
+use crate::{Error, RateLimit, Response};
 
 /// A piece of a streamed reply.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,16 +27,18 @@ pub struct EventStream {
     decoder: Box<dyn StreamDecoder>,
     queue: VecDeque<Event>,
     finished: bool,
+    rate_limit: RateLimit,
 }
 
 impl EventStream {
-    pub(crate) fn new(response: reqwest::Response, decoder: Box<dyn StreamDecoder>) -> Self {
+    pub(crate) fn new(response: reqwest::Response, decoder: Box<dyn StreamDecoder>, rate_limit: RateLimit) -> Self {
         Self {
             response,
             sse: Sse::default(),
             decoder,
             queue: VecDeque::new(),
             finished: false,
+            rate_limit,
         }
     }
 
@@ -47,7 +49,10 @@ impl EventStream {
         if self.finished {
             return Ok(None);
         }
-        let event = self.read().await;
+        let mut event = self.read().await;
+        if let Ok(Event::Done(response)) = &mut event {
+            response.rate_limit = self.rate_limit;
+        }
         self.finished = matches!(event, Err(_) | Ok(Event::Done(_)));
         event.map(Some)
     }
