@@ -83,6 +83,11 @@ impl Price {
     }
 }
 
+const SUMMARIZE: &str = "This conversation is about to be replaced by a summary of it, to save \
+    room. Write that summary. Include what was asked and any rules given, what has been done, what \
+    the tools returned that is still needed, and what is left to do. Reply with the summary only and \
+    call no tools.";
+
 /// Why a run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
@@ -103,8 +108,12 @@ pub struct Session {
     pub messages: Vec<Message>,
     /// The total of all steps.
     pub usage: Usage,
-    /// How many times the model was asked.
+    /// How many times the model was asked to go on; summaries are not counted.
     pub steps: u32,
+    /// The size of the conversation in tokens as of the last reply, which
+    /// [compaction](Agent::compact_at) goes by.
+    #[serde(default)]
+    pub context_tokens: u64,
 }
 
 /// A run that ended.
@@ -156,6 +165,7 @@ pub struct Agent {
     max_tokens: Option<u64>,
     max_cost: Option<f64>,
     price: Option<Price>,
+    compact_at: Option<u64>,
 }
 
 impl Agent {
@@ -168,6 +178,7 @@ impl Agent {
             max_tokens: None,
             max_cost: None,
             price: None,
+            compact_at: None,
         }
     }
 
@@ -236,6 +247,18 @@ impl Agent {
         self
     }
 
+    /// Keeps a long conversation within the model's context limit. Once a reply shows that the
+    /// conversation holds this many tokens, the model is asked to summarize it before it is asked
+    /// anything else, and the summary takes its place: one user message. Give a number well below
+    /// the model's limit, to leave room for the next tool results and the summary.
+    ///
+    /// Asking for a summary uses tokens, which count towards the token and cost limits, but is
+    /// not a step. If the reply is not a whole summary, the conversation stays as it was.
+    pub fn compact_at(mut self, tokens: u64) -> Self {
+        self.compact_at = Some(tokens);
+        self
+    }
+
     /// Runs the request, with the agent's tools added to it. Tools called in one reply run one
     /// after another.
     ///
@@ -260,8 +283,18 @@ impl Agent {
     /// As [`Agent::run`].
     pub async fn resume(&self, mut session: Session, mut request: Request) -> Result<Outcome, Box<Error>> {
         request.tools.extend(self.tools.iter().map(|entry| entry.tool.clone()));
-        session.messages.append(&mut request.messages);
+        // What is new is not summarized with what was there.
+        let new = std::mem::take(&mut request.messages);
         request.messages = std::mem::take(&mut session.messages);
+        let mut failed = None;
+        if self.is_full(&session) && self.limit(&session).is_none() {
+            failed = self.compact(&mut request, &mut session).await.err();
+        }
+        request.messages.extend(new);
+        if let Some(source) = failed {
+            session.messages = request.messages;
+            return Err(Box::new(Error { source, session }));
+        }
         let cost = |usage| self.price.map(|price| price.of(usage));
         if let Some(stop) = self.limit(&session) {
             let cost = cost(session.usage);
@@ -282,9 +315,8 @@ impl Agent {
                 }
             };
             session.steps += 1;
-            session.usage.input_tokens += response.usage.input_tokens;
-            session.usage.output_tokens += response.usage.output_tokens;
-            session.usage.cached_input_tokens += response.usage.cached_input_tokens;
+            add(&mut session.usage, response.usage);
+            session.context_tokens = response.usage.input_tokens.saturating_add(response.usage.output_tokens);
             request.messages.push(response.message.clone());
 
             let calls: Vec<(&str, &str, &str)> = response
@@ -322,6 +354,17 @@ impl Agent {
             if !results.is_empty() {
                 request.messages.push(Message::new(Role::User, results));
             }
+            let stop = match stop {
+                None if self.is_full(&session) => {
+                    if let Err(source) = self.compact(&mut request, &mut session).await {
+                        session.messages = request.messages;
+                        return Err(Box::new(Error { source, session }));
+                    }
+                    // The summary may have used up what was left.
+                    self.limit(&session)
+                }
+                stop => stop,
+            };
             if let Some(stop) = stop {
                 let cost = cost(session.usage);
                 session.messages = request.messages;
@@ -333,6 +376,30 @@ impl Agent {
                 });
             }
         }
+    }
+
+    fn is_full(&self, session: &Session) -> bool {
+        self.compact_at
+            .is_some_and(|limit| session.context_tokens > 0 && session.context_tokens >= limit)
+    }
+
+    /// Replaces the request's messages with a summary of them.
+    async fn compact(&self, request: &mut Request, session: &mut Session) -> Result<(), lang_api::Error> {
+        let mut ask = request.clone();
+        ask.schema = None;
+        match ask.messages.last_mut() {
+            Some(last) if last.role == Role::User => last.content.push(Part::Text(SUMMARIZE.into())),
+            _ => ask.messages.push(Message::user(SUMMARIZE)),
+        }
+        let response = self.client.send(&ask).await?;
+        add(&mut session.usage, response.usage);
+        let summary = response.text();
+        if response.finish == FinishReason::Stop && !summary.trim().is_empty() {
+            let text = format!("A summary of the conversation so far. Go on from it.\n\n{summary}");
+            request.messages = vec![Message::user(text)];
+            session.context_tokens = 0;
+        }
+        Ok(())
     }
 
     /// The limit the session has reached, if it has reached one.
@@ -380,4 +447,10 @@ impl Agent {
         };
         (entry.run)(arguments).await
     }
+}
+
+fn add(total: &mut Usage, step: Usage) {
+    total.input_tokens += step.input_tokens;
+    total.output_tokens += step.output_tokens;
+    total.cached_input_tokens += step.cached_input_tokens;
 }
