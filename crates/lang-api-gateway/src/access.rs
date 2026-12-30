@@ -31,6 +31,8 @@ pub struct Access {
     callers: Vec<Caller>,
     /// Requests a minute that the keys of a team share.
     teams: HashMap<String, u32>,
+    /// The model names that a key or team may ask for; any if it is not here.
+    models: HashMap<Owner, Vec<String>>,
     used: Mutex<HashMap<Owner, Allowance>>,
 }
 
@@ -67,6 +69,7 @@ impl Access {
         Self {
             callers,
             teams,
+            models: HashMap::new(),
             used: Mutex::default(),
         }
     }
@@ -79,6 +82,30 @@ impl Access {
             team: None,
             requests_per_minute: None,
         });
+    }
+
+    /// Lets a key or team ask for these model names only.
+    pub fn only_models(&mut self, owner: Owner, models: Vec<String>) {
+        self.models.insert(owner, models);
+    }
+
+    /// Whether the caller may ask for `model`, by the lists of both its key and its team.
+    pub fn may_use(&self, who: &Who, model: &str) -> bool {
+        self.lists(who).all(|models| models.iter().any(|name| name == model))
+    }
+
+    /// Whether only some models are open to the caller.
+    pub fn has_models(&self, who: &Who) -> bool {
+        self.lists(who).next().is_some()
+    }
+
+    fn lists(&self, who: &Who) -> impl Iterator<Item = &Vec<String>> {
+        who.owners().filter_map(|owner| self.models.get(&owner))
+    }
+
+    /// Whether there is one key and no other, so that all that is counted is its own.
+    pub fn is_single(&self) -> bool {
+        self.callers.len() == 1
     }
 
     /// Whether there is no key, so that anyone is let in.

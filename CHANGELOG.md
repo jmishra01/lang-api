@@ -12,6 +12,11 @@ Changes that let the libraries grow without breaking users again.
 - `Error::Http` holds `HttpError` instead of `reqwest::Error`, and `Error` no longer converts from `reqwest::Error`.
 - `Client::list_models` is renamed to `list_models_raw`.
 - `lang_api::debug::to_curl` is removed.
+- The gateway refuses a provider's own fields, such as `web_search_options`, `service_tier` and
+  `store`, unless they only shape the reply or the provider's new `pass` setting names them.
+- The gateway's `[metrics]` needs `keys` when there is more than one gateway key.
+- The gateway refuses Anthropic's `fallbacks` from a key with a budget or a list of models.
+- The gateway's `tokens_total` metric counts cache writes as type `cache_write`, no longer as `input`.
 - A gateway without keys refuses requests whose `Host` is not `localhost` or a loopback address.
 
 ### Security (gateway)
@@ -22,8 +27,16 @@ Changes that let the libraries grow without breaking users again.
 - A model name with control characters is refused, so it cannot forge a log line.
 - With `redact_secrets`, text that only begins like a data URL is redacted as other text is.
 
+- What running requests may cost is set aside from a budget, so that requests sent together can no
+  longer go far past it. One that comes when nothing is left to set aside gets status 429.
+- A provider's error message reaches the client only when it is about the request.
+- Tokens written to Anthropic's cache are priced as Anthropic does, not as other input.
+
 ### Added
 
+- `models` on a gateway key or team, for the only models it may use.
+- `cache_write` and `cache_write_hour` prices, in the gateway and on the agent's `Price`.
+- `Usage::cache_write_tokens` and `Usage::cache_write_hour_tokens`, and `+=` for `Usage`.
 - `Request::max_output_tokens`, `Request::temperature` and `Request::extra`.
 - `Tool::new`, `Replay::new`, `Response::new`, `Incoming::new` and the agent's `Price::new`.
 

@@ -56,6 +56,7 @@ key_env = "OPENAI_API_KEY"  # the variable that holds the key
 [providers.local]
 api = "openai-chat"
 base_url = "http://localhost:11434/v1"  # key_env is optional with a base_url
+pass = ["service_tier"]     # optional: more of the provider's own fields that clients may set
 
 [models]
 fast = "openai:gpt-4o-mini"
@@ -79,11 +80,17 @@ To give each caller their own gateway key, name the keys, and the teams that sha
 [keys.ci]
 key_env = "CI_GATEWAY_KEY"  # the variable that holds the key
 team = "research"           # optional
+models = ["fast"]           # optional: the only names it may ask for
 requests_per_minute = 60    # optional
 
 [teams.research]
 requests_per_minute = 200   # shared by the team's keys
+models = ["fast", "safe"]   # optional
 ```
+
+Without `models`, a key can use every model of every provider. The names are compared with what a
+client asks for, so a key with `fast` cannot ask for the model behind it by its own name. Where a
+key and its team both have a list, a name must be on both. Anything else gets status 403.
 
 Callers send a gateway key and never see a provider's. With any key set, a request without one is
 refused. A request over a limit gets status 429 with `retry-after`. A limit allows that many at
@@ -101,6 +108,8 @@ budgets. No prices are built in.
 input = 0.15                    # dollars per million tokens
 output = 0.60
 cached_input = 0.075            # optional; the input price otherwise
+# cache_write and cache_write_hour, for input written to Anthropic's cache, are 1.25 and 2 times
+# the input price if not set
 
 [spend]
 file = "spend.json"             # required for budgets
@@ -118,10 +127,15 @@ a budget can only use models that have a price.
 
 A budget is not an exact ceiling:
 
-- A cost is known when a reply ends, so requests already running can go over it.
+- A cost is known when a reply ends. Until then an estimate is set aside: the text sent, and
+  `max_tokens` or 4096 tokens of output. A request may start while anything is left, so the last
+  one can go over, by more if it had no `max_tokens`. One that comes when the rest is set aside gets
+  status 429, and can be sent again once others have ended.
 - A request that fails partway, or whose provider reports no usage, is not counted.
-- Tokens written to Anthropic's cache are counted at the input price, which is less than
-  Anthropic charges for them.
+- Fields allowed with `pass` can cost more than the tokens that are counted.
+
+A caller with a budget or a list of models cannot use Anthropic's `fallbacks`, which would move
+the request to another model.
 
 For a caller with a budget, a reply is read to its end even if the client goes away, so that it is
 counted. The file is for one gateway: instances do not share it. In a container, keep it on a
@@ -171,18 +185,18 @@ To serve counts in Prometheus's format at `GET /metrics`:
 
 ```toml
 [metrics]
-keys = ["prometheus"]  # optional: the only keys that may read them
+keys = ["prometheus"]  # the only keys that may read them
 ```
 
-With gateway keys set, reading needs one, sent as any request sends it. Without `keys`, every
-caller can read them, and they name each key and team with what it used and spent. Reading does
-not count toward rate limits.
+With gateway keys set, reading needs one, sent as any request sends it. The metrics name each key
+and team with what it used and spent, so with more than one gateway key, `keys` must say which may
+read them. Reading does not count toward rate limits.
 
 | Metric (`lang_api_gateway_…`) | Labels |
 |---|---|
 | `requests_total` | `key`, `team`, `status` |
 | `reply_duration_seconds` (histogram, for requests a provider answered) | `model`, `stream` |
-| `tokens_total` | `model`, `key`, `team`, `type` |
+| `tokens_total` | `model`, `key`, `team`, `type` (`input`, `cached_input`, `cache_write` or `output`) |
 | `cost_usd_total` (models with a price) | `model`, `key`, `team` |
 | `cache_hits_total` | `key`, `team` |
 | `provider_failures_total` | `provider`, `kind` |
@@ -224,6 +238,9 @@ reply, refuses the gateway's key or cannot be reached, and when it cannot expres
 request. Any other refusal goes back to the client at once. A failed target is then passed over for the cooldown, or
 longer if its provider asks, and only tried when nothing else is left.
 
+A provider's message reaches the client when it is about the request (status 400, 404, 413 or 422).
+Others can name your account, so they are logged and replaced.
+
 A target is tried once while another waits behind it; the last one gets the usual retries. A
 stream can move on only before its first piece has arrived. A request that timed out is not sent
 elsewhere, since the provider may still be working on it.
@@ -233,6 +250,9 @@ before it crosses a network.
 
 ## What is refused or left out
 
+- Fields that can cost more than their tokens, keep a conversation at the provider or do something
+  else there, such as `web_search_options`, `service_tier` and `store`, are refused unless the
+  provider's `pass` names them. So is any field the gateway does not know.
 - A field with no common meaning, such as `top_p`, is passed on only to a provider that speaks the
   client's format (`openai-chat` or `anthropic`), and is refused otherwise. No provider speaks
   `generateContent`, so Gemini clients always get the refusal, for `safetySettings` and `topP`
@@ -243,6 +263,7 @@ before it crosses a network.
   required, and refuses the schema otherwise.
 - Cache breakpoints on blocks reach an `anthropic` provider. Other providers are served without
   them, so the reply means the same but may cost more.
-- Tokens written to Anthropic's cache are reported as ordinary input tokens.
+- Tokens written to Anthropic's cache are reported as ordinary input tokens to clients of other
+  formats.
 - Thinking blocks a client sends back reach Anthropic only. Streamed replies do not include them.
 - Request headers such as `anthropic-beta` are not passed on.

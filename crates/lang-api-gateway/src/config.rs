@@ -42,7 +42,7 @@ struct File {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Scrape {
-    /// The names of the keys that may read them; any key may if there are none.
+    /// The names of the keys that may read them; needed if there are several keys.
     #[serde(default)]
     keys: Vec<String>,
 }
@@ -75,6 +75,8 @@ struct Cost {
     input: f64,
     output: f64,
     cached_input: Option<f64>,
+    cache_write: Option<f64>,
+    cache_write_hour: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +92,8 @@ struct Key {
     /// The environment variable that holds the key.
     key_env: String,
     team: Option<String>,
+    /// The model names it may ask for; any if not set.
+    models: Option<Vec<String>>,
     requests_per_minute: Option<u32>,
     budget: Option<Limit>,
 }
@@ -97,6 +101,7 @@ struct Key {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Team {
+    models: Option<Vec<String>>,
     requests_per_minute: Option<u32>,
     budget: Option<Limit>,
 }
@@ -139,6 +144,9 @@ struct Provider {
     /// The environment variable that holds the key.
     key_env: Option<String>,
     base_url: Option<String>,
+    /// Fields of the provider's own that clients may set, beside the harmless ones.
+    #[serde(default)]
+    pass: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -168,6 +176,7 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
     }
 
     let mut client = Client::new();
+    let mut passed = HashMap::new();
     for (name, provider) in file.providers {
         if name.is_empty() || name.contains(':') {
             return Err(format!("provider name {name:?} is empty or holds a colon"));
@@ -180,6 +189,7 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
             None if provider.base_url.is_some() => String::new(),
             None => return Err(format!("provider {name:?} needs key_env")),
         };
+        passed.insert(name.clone(), provider.pass);
         let url = provider.base_url.as_deref();
         client = match provider.api {
             Api::Openai => add(client, name, OpenAi, key, url),
@@ -217,8 +227,38 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
             return Err(format!("[metrics]: there is no key {name:?}"));
         }
     }
+    if metrics.as_ref().is_some_and(Vec::is_empty) && file.keys.len() > 1 {
+        return Err("[metrics]: name the keys that may read every key's usage, as in keys = [\"ops\"]".to_owned());
+    }
+    let lists = file
+        .keys
+        .iter()
+        .map(|(name, key)| (Owner::Key(name.clone()), &key.models))
+        .chain(
+            file.teams
+                .iter()
+                .map(|(name, team)| (Owner::Team(name.clone()), &team.models)),
+        );
+    let mut allowed = Vec::new();
+    for (owner, names) in lists {
+        let Some(names) = names else { continue };
+        if names.is_empty() {
+            return Err(format!("{owner:?}: models names no model"));
+        }
+        for name in names {
+            if !models.contains_key(name) {
+                client
+                    .protocol_of(name)
+                    .map_err(|error| format!("{owner:?}: models: {name:?}: {error}"))?;
+            }
+        }
+        allowed.push((owner, names.clone()));
+    }
     let spend = spend(&client, file.prices, &file.keys, &file.teams, file.spend)?;
-    let access = access(file.keys, file.teams, env)?;
+    let mut access = access(file.keys, file.teams, env)?;
+    for (owner, names) in allowed {
+        access.only_models(owner, names);
+    }
     let cache = match file.cache {
         Some(keep) => {
             let megabytes = keep.max_megabytes.unwrap_or(CACHE_MEGABYTES);
@@ -242,6 +282,7 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         cache,
         guardrails,
         metrics,
+        passed,
         body_room: crate::BODY_ROOM,
         body_timeout: crate::BODY_TIMEOUT,
     })
@@ -259,7 +300,13 @@ fn spend(
         client
             .protocol_of(&model)
             .map_err(|error| format!("price of {model:?}: {error}"))?;
-        let each = [cost.input, cost.output, cost.cached_input.unwrap_or(0.0)];
+        let each = [
+            cost.input,
+            cost.output,
+            cost.cached_input.unwrap_or(0.0),
+            cost.cache_write.unwrap_or(0.0),
+            cost.cache_write_hour.unwrap_or(0.0),
+        ];
         if !each.iter().all(|price| price.is_finite() && *price >= 0.0) {
             return Err(format!("price of {model:?}: a price must not be below 0"));
         }
@@ -267,6 +314,8 @@ fn spend(
             input: cost.input,
             output: cost.output,
             cached_input: cost.cached_input,
+            cache_write: cost.cache_write,
+            cache_write_hour: cost.cache_write_hour,
         };
         prices.insert(model, price);
     }

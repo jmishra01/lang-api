@@ -194,6 +194,7 @@ impl Protocol for Gemini {
                 // Thoughts are output too, counted apart here.
                 output_tokens: tokens("total_output_tokens") + tokens("total_thought_tokens"),
                 cached_input_tokens: tokens("total_cached_tokens"),
+                ..Usage::default()
             },
             rate_limit: RateLimit::default(),
             raw: body,

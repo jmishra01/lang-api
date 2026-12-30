@@ -23,6 +23,7 @@ fn spend(file: Option<std::path::PathBuf>, per: Period) -> Spend {
         input: 2.0,
         output: 10.0,
         cached_input: Some(0.5),
+        ..Price::default()
     };
     Spend::new(
         [("a:m".to_owned(), price)].into(),
@@ -55,6 +56,31 @@ fn costs_add_up_until_the_budget_is_used() {
     let own = Owner::Key("ci".into());
     assert!((spend.spent(&own, Period::Day, noon()) - 0.0128).abs() < 1e-9);
     assert_eq!(spend.spent(&own, Period::Day, noon() + half_a_day), 0.0);
+}
+
+#[test]
+fn cache_writes_cost_more() {
+    let mut usage = Usage::default();
+    usage.input_tokens = 1_000_000;
+    usage.cache_write_tokens = 1_000_000;
+    let price = Price {
+        input: 10.0,
+        ..Price::default()
+    };
+    let set = Price {
+        cache_write_hour: Some(15.0),
+        ..price
+    };
+    let spend = Spend::new(
+        [("a:m".to_owned(), price), ("a:set".to_owned(), set)].into(),
+        [].into(),
+        None,
+    );
+
+    assert_eq!(spend.record(&who(), "a:m", usage, noon()), Some(12.5));
+    usage.cache_write_hour_tokens = 1_000_000;
+    assert_eq!(spend.record(&who(), "a:m", usage, noon()), Some(20.0));
+    assert_eq!(spend.record(&who(), "a:set", usage, noon()), Some(15.0));
 }
 
 #[test]

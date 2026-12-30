@@ -20,6 +20,7 @@ fn providers_and_aliases_are_read() {
         [providers.work]
         api = "anthropic"
         key_env = "KEY"
+        pass = ["service_tier"]
 
         [providers.local]
         api = "openai-chat"
@@ -35,6 +36,7 @@ fn providers_and_aliases_are_read() {
         [keys.ci]
         key_env = "KEY"
         team = "research"
+        models = ["fast", "work:a"]
         requests_per_minute = 1
 
         [teams.research]
@@ -61,6 +63,7 @@ fn providers_and_aliases_are_read() {
     .unwrap();
     assert!(setup.cache.is_on());
     assert_eq!(setup.guardrails.len(), 1);
+    assert_eq!(setup.passed["work"], ["service_tier"]);
     assert_eq!(setup.metrics, Some(vec!["ci".to_owned()]));
     let (client, routing, access, spend) = (setup.client, setup.routing, setup.access, setup.spend);
 
@@ -70,6 +73,7 @@ fn providers_and_aliases_are_read() {
     assert_eq!((spread[0].weight, spread[1].weight), (Some(2), None));
     let now = Instant::now();
     let who = access.admit(Some("secret"), now).unwrap();
+    assert!(access.may_use(&who, "fast") && !access.may_use(&who, "work:b"));
     assert!(spend.budgeted(&who) && spend.priced("work:a") && !spend.priced("local:b"));
     assert!(matches!(access.admit(Some("secret"), now), Err(Refusal::Limited(_))));
     // Only what the file names is there.
@@ -96,6 +100,12 @@ fn mistakes_are_reported() {
     assert!(error(&format!("{gated}[teams.t]\nrequests_per_minute = 0")).contains("above 0"));
     assert!(error(&format!("{gated}[keys.b]\nkey_env = \"KEY\"")).contains("the same"));
     assert!(error(&format!("{gated}[keys.b]\nkey_env = \"MISSING\"")).contains("MISSING"));
+
+    assert!(error(&format!("{gated}models = []")).contains("no model"));
+    assert!(error(&format!("{gated}models = [\"nope\"]")).contains("nope"));
+
+    let two = format!("{gated}[keys.b]\nkey_env = \"OTHER\"\n[metrics]");
+    assert!(error(&two).contains("name the keys"));
 
     let budget = format!("{gated}budget = {{ usd = 1, per = \"day\" }}");
     assert!(error(&budget).contains("[spend] file"));

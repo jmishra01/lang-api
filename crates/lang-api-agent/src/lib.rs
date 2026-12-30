@@ -132,22 +132,33 @@ pub struct Price {
     pub output: f64,
     /// For input read from the provider's cache; the same as `input` if not set.
     pub cached_input: Option<f64>,
+    /// For input written to the provider's cache; 1.25 times `input`, as Anthropic charges, if not
+    /// set.
+    pub cache_write: Option<f64>,
+    /// The same for input kept there for an hour; twice `input` if not set.
+    pub cache_write_hour: Option<f64>,
 }
 
 impl Price {
-    /// Cached input costs the same as other input unless [`Price::cached_input`] is set.
+    /// Input read from a cache or written to one is priced as the other fields say when not set.
     pub fn new(input: f64, output: f64) -> Self {
         Self {
             input,
             output,
             cached_input: None,
+            cache_write: None,
+            cache_write_hour: None,
         }
     }
 
     fn of(&self, usage: Usage) -> f64 {
         let cached = usage.cached_input_tokens.min(usage.input_tokens);
-        let millionths = (usage.input_tokens - cached) as f64 * self.input
+        let written = usage.cache_write_tokens.min(usage.input_tokens - cached);
+        let hour = usage.cache_write_hour_tokens.min(written);
+        let millionths = (usage.input_tokens - cached - written) as f64 * self.input
             + cached as f64 * self.cached_input.unwrap_or(self.input)
+            + (written - hour) as f64 * self.cache_write.unwrap_or(1.25 * self.input)
+            + hour as f64 * self.cache_write_hour.unwrap_or(2.0 * self.input)
             + usage.output_tokens as f64 * self.output;
         millionths / 1e6
     }
@@ -698,7 +709,7 @@ impl Member {
         };
         session.steps += used.steps;
         session.cost += used.cost;
-        add(&mut session.usage, used.usage);
+        session.usage += used.usage;
         match run {
             Ok(outcome) if outcome.stop == Stop::Answered(FinishReason::Stop) => Ok(outcome.text()),
             Ok(outcome) => Err(format!(
@@ -721,12 +732,6 @@ fn keep_a_tool(request: &mut Request, handed_by: Option<&Tool>) {
 
 /// Counts a reply's usage, and its cost if there is a price.
 fn charge(session: &mut Session, usage: Usage, price: Option<Price>) {
-    add(&mut session.usage, usage);
+    session.usage += usage;
     session.cost += price.map_or(0.0, |price| price.of(usage));
-}
-
-fn add(total: &mut Usage, step: Usage) {
-    total.input_tokens += step.input_tokens;
-    total.output_tokens += step.output_tokens;
-    total.cached_input_tokens += step.cached_input_tokens;
 }

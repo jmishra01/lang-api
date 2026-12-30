@@ -113,6 +113,10 @@ mod on {
                     "gen_ai.usage.cache_read.input_tokens",
                     tokens(reply.usage.cached_input_tokens),
                 ),
+                KeyValue::new(
+                    "gen_ai.usage.cache_creation.input_tokens",
+                    tokens(reply.usage.cache_write_tokens),
+                ),
             ] {
                 self.span.set_attribute(attribute);
             }

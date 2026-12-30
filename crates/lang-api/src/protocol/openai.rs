@@ -152,6 +152,7 @@ impl Protocol for OpenAi {
                 input_tokens: usage["input_tokens"].as_u64().unwrap_or(0),
                 output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
                 cached_input_tokens: usage["input_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0),
+                ..Usage::default()
             },
             rate_limit: RateLimit::default(),
             raw: body,

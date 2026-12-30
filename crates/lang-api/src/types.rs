@@ -376,12 +376,29 @@ pub enum FinishReason {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+// Usage saved before a field was added can still be read.
+#[cfg_attr(feature = "serde", serde(default))]
 #[non_exhaustive]
 pub struct Usage {
-    /// All input tokens, cached ones included.
+    /// All input tokens, those read from or written to a cache included.
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_input_tokens: u64,
+    /// Input tokens written to the provider's cache, which Anthropic charges more for. Other
+    /// providers do not report them.
+    pub cache_write_tokens: u64,
+    /// Those of [`Usage::cache_write_tokens`] that are kept for an hour, which cost more still.
+    pub cache_write_hour_tokens: u64,
+}
+
+impl std::ops::AddAssign for Usage {
+    fn add_assign(&mut self, other: Self) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cached_input_tokens += other.cached_input_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
+        self.cache_write_hour_tokens += other.cache_write_hour_tokens;
+    }
 }
 
 /// Limits reported in a reply's headers. A field is `None` if the provider did not send it.

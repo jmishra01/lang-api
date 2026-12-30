@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lang_api::Usage;
@@ -15,12 +15,33 @@ use crate::access::{Owner, Who};
 const DOLLAR: f64 = 1e9;
 
 /// Dollars per million tokens of one `provider:model`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Price {
     pub input: f64,
     pub output: f64,
     /// For input read from the provider's cache; the same as `input` if not set.
     pub cached_input: Option<f64>,
+    /// For input written to the provider's cache; 1.25 times `input`, as Anthropic charges, if not
+    /// set.
+    pub cache_write: Option<f64>,
+    /// The same for input kept there for an hour; twice `input` if not set.
+    pub cache_write_hour: Option<f64>,
+}
+
+impl Price {
+    /// What `usage` costs, in the counting unit.
+    fn of(&self, usage: Usage) -> u64 {
+        let cached = usage.cached_input_tokens.min(usage.input_tokens);
+        let written = usage.cache_write_tokens.min(usage.input_tokens - cached);
+        let hour = usage.cache_write_hour_tokens.min(written);
+        // Dollars per million tokens are also thousandths of the counting unit per token.
+        let thousands = (usage.input_tokens - cached - written) as f64 * self.input
+            + cached as f64 * self.cached_input.unwrap_or(self.input)
+            + (written - hour) as f64 * self.cache_write.unwrap_or(1.25 * self.input)
+            + hour as f64 * self.cache_write_hour.unwrap_or(2.0 * self.input)
+            + usage.output_tokens as f64 * self.output;
+        (thousands * 1000.0).round() as u64
+    }
 }
 
 /// How often a budget starts again, by the calendar in UTC.
@@ -44,6 +65,37 @@ pub struct Spend {
     budgets: HashMap<Owner, Budget>,
     file: Option<PathBuf>,
     totals: Mutex<BTreeMap<String, Totals>>,
+    /// What the running requests of each budget may still cost. Locked before `totals` where both
+    /// are.
+    held: Mutex<HashMap<Owner, u64>>,
+}
+
+/// Why a request may not start.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The budget is spent.
+    Spent(Period),
+    /// It is not, but the requests that are running may use what is left.
+    Held,
+}
+
+/// What a running request may cost, set aside from the budgets it counts against until this is
+/// dropped.
+pub struct Hold {
+    spend: Arc<Spend>,
+    owners: Vec<Owner>,
+    amount: u64,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut held = self.spend.held.lock().unwrap_or_else(PoisonError::into_inner);
+        for owner in &self.owners {
+            if let Some(amount) = held.get_mut(owner) {
+                *amount = amount.saturating_sub(self.amount);
+            }
+        }
+    }
 }
 
 /// What one key or team has spent in the latest day and month it spent anything.
@@ -65,6 +117,7 @@ impl Spend {
             budgets,
             file,
             totals: Mutex::default(),
+            held: Mutex::default(),
         }
     }
 
@@ -107,6 +160,39 @@ impl Spend {
         })
     }
 
+    /// Sets aside what a request to `model` may cost, if `usage` is what it may use, from the
+    /// caller's budgets. A request may start while anything is left, so the last one can go over by
+    /// its own cost, but no others can join it.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is left of a budget.
+    pub fn hold(self: &Arc<Self>, who: &Who, model: &str, usage: Usage, now: SystemTime) -> Result<Hold, Refused> {
+        let amount = self.prices.get(model).map_or(0, |price| price.of(usage));
+        let owners: Vec<Owner> = who.owners().filter(|owner| self.budgets.contains_key(owner)).collect();
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((period, _)) = self.exhausted(who, now) {
+            return Err(Refused::Spent(period));
+        }
+        for owner in &owners {
+            let budget = self.budgets[owner];
+            let running = held.get(owner).copied().unwrap_or(0) as f64 / DOLLAR;
+            if self.spent(owner, budget.per, now) + running >= budget.usd {
+                return Err(Refused::Held);
+            }
+        }
+        for owner in &owners {
+            let running = held.entry(owner.clone()).or_default();
+            *running = running.saturating_add(amount);
+        }
+        drop(held);
+        Ok(Hold {
+            spend: self.clone(),
+            owners,
+            amount,
+        })
+    }
+
     /// Dollars spent by a key or team in the current period.
     pub fn spent(&self, owner: &Owner, per: Period, now: SystemTime) -> f64 {
         let totals = self.totals.lock().unwrap_or_else(PoisonError::into_inner);
@@ -126,14 +212,7 @@ impl Spend {
         if self.prices.is_empty() {
             return None;
         }
-        let cost = self.prices.get(model).map(|price| {
-            let cached = usage.cached_input_tokens.min(usage.input_tokens);
-            // Dollars per million tokens are also thousandths of the counting unit per token.
-            let thousands = (usage.input_tokens - cached) as f64 * price.input
-                + cached as f64 * price.cached_input.unwrap_or(price.input)
-                + usage.output_tokens as f64 * price.output;
-            (thousands * 1000.0).round() as u64
-        });
+        let cost = self.prices.get(model).map(|price| price.of(usage));
         eprintln!(
             "spend key={} team={} model={model} input={} output={} usd={}",
             who.key.as_deref().unwrap_or("-"),

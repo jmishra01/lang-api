@@ -263,13 +263,21 @@ fn stop_reason(finish: &FinishReason) -> &str {
     }
 }
 
-/// Here the input count leaves out what was read from the cache.
+/// Here the input count leaves out what was read from the cache or written to it.
 fn usage(response: &Response) -> Value {
     let usage = response.usage;
     json!({
-        "input_tokens": usage.input_tokens.saturating_sub(usage.cached_input_tokens),
+        "input_tokens": usage
+            .input_tokens
+            .saturating_sub(usage.cached_input_tokens)
+            .saturating_sub(usage.cache_write_tokens),
         "output_tokens": usage.output_tokens,
         "cache_read_input_tokens": usage.cached_input_tokens,
+        "cache_creation_input_tokens": usage.cache_write_tokens,
+        "cache_creation": {
+            "ephemeral_5m_input_tokens": usage.cache_write_tokens.saturating_sub(usage.cache_write_hour_tokens),
+            "ephemeral_1h_input_tokens": usage.cache_write_hour_tokens,
+        },
     })
 }
 
