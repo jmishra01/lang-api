@@ -15,7 +15,7 @@ fn error(text: &str) -> String {
 
 #[test]
 fn providers_and_aliases_are_read() {
-    let (client, routing, access) = load(
+    let (client, routing, access, spend) = load(
         r#"
         [providers.work]
         api = "anthropic"
@@ -38,6 +38,14 @@ fn providers_and_aliases_are_read() {
         requests_per_minute = 1
 
         [teams.research]
+        budget = { usd = 5, per = "month" }
+
+        [prices."work:a"]
+        input = 3.0
+        output = 15.0
+
+        [spend]
+        file = "spend.json"
         "#,
         env,
     )
@@ -48,7 +56,8 @@ fn providers_and_aliases_are_read() {
     let spread = routing.targets("spread");
     assert_eq!((spread[0].weight, spread[1].weight), (Some(2), None));
     let now = Instant::now();
-    assert_eq!(access.admit(Some("secret"), now), Ok(()));
+    let who = access.admit(Some("secret"), now).unwrap();
+    assert!(spend.budgeted(&who) && spend.priced("work:a") && !spend.priced("local:b"));
     assert!(matches!(access.admit(Some("secret"), now), Err(Refusal::Limited(_))));
     // Only what the file names is there.
     assert!(client.protocol_of("openai:m").is_err());
@@ -74,6 +83,12 @@ fn mistakes_are_reported() {
     assert!(error(&format!("{gated}[teams.t]\nrequests_per_minute = 0")).contains("above 0"));
     assert!(error(&format!("{gated}[keys.b]\nkey_env = \"KEY\"")).contains("the same"));
     assert!(error(&format!("{gated}[keys.b]\nkey_env = \"MISSING\"")).contains("MISSING"));
+
+    let budget = format!("{gated}budget = {{ usd = 1, per = \"day\" }}");
+    assert!(error(&budget).contains("[spend] file"));
+    assert!(error(&format!("{gated}budget = {{ usd = 0, per = \"day\" }}")).contains("above 0"));
+    let price = format!("{provider}key_env = \"KEY\"\n[prices.\"a:m\"]\noutput = 1\n");
+    assert!(error(&format!("{price}input = -1")).contains("below 0"));
 
     // A key written into the file is refused without being repeated.
     let leaked = error(&format!("{provider}api_key = \"sk-very-secret\""));
