@@ -1,0 +1,259 @@
+//! Asks a model, runs the tools it calls, and asks again, until it answers or a limit is reached.
+//!
+//! ```no_run
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! use lang_api::{Client, Request, Tool};
+//! use lang_api_agent::Agent;
+//! use serde_json::json;
+//!
+//! let weather = Tool {
+//!     name: "weather".into(),
+//!     description: "The weather in a city".into(),
+//!     parameters: json!({ "type": "object", "properties": { "city": { "type": "string" } } }),
+//! };
+//! let agent = Agent::new(Client::from_env())
+//!     .tool(weather, async |arguments| Ok(format!("Sunny in {}", arguments["city"])))
+//!     .max_steps(5);
+//!
+//! let request = Request::new("anthropic:claude-opus-5-6").user("Do I need an umbrella in Pune?");
+//! let run = agent.run(request).await?;
+//! println!("{:?}: {}", run.stop, run.response.text());
+//! # Ok(())
+//! # }
+//! ```
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+
+use lang_api::{Client, FinishReason, Message, Part, Request, Response, Role, Tool, Usage};
+use serde_json::Value;
+
+/// What a tool gives back: text for the model, whether it worked or not.
+pub type ToolResult = Result<String, String>;
+
+type Handler = dyn Fn(Value) -> Pin<Box<dyn Future<Output = ToolResult> + Send>> + Send + Sync;
+
+/// Dollars per million tokens of the model in use.
+#[derive(Debug, Clone, Copy)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+    /// For input read from the provider's cache; the same as `input` if not set.
+    pub cached_input: Option<f64>,
+}
+
+impl Price {
+    fn of(&self, usage: Usage) -> f64 {
+        let cached = usage.cached_input_tokens.min(usage.input_tokens);
+        let millionths = (usage.input_tokens - cached) as f64 * self.input
+            + cached as f64 * self.cached_input.unwrap_or(self.input)
+            + usage.output_tokens as f64 * self.output;
+        millionths / 1e6
+    }
+}
+
+/// Why a run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    /// The model stopped calling tools. The reason says whether it finished, was cut off or
+    /// declined.
+    Answered(FinishReason),
+    /// The model wanted to go on, but a limit was reached.
+    StepLimit,
+    TokenLimit,
+    CostLimit,
+}
+
+/// A run that ended.
+#[derive(Debug)]
+pub struct Outcome {
+    pub stop: Stop,
+    /// The last reply.
+    pub response: Response,
+    /// The whole conversation, the request's messages included. Every tool call in it has a
+    /// result, so it can be sent again to go on.
+    pub messages: Vec<Message>,
+    /// The total of all steps.
+    pub usage: Usage,
+    /// Dollars, if a price was set.
+    pub cost: Option<f64>,
+    /// How many times the model was asked.
+    pub steps: u32,
+}
+
+/// A call to the model that failed, with what had happened until then. Tools that already ran
+/// are in `messages`.
+#[derive(Debug)]
+pub struct Error {
+    pub source: lang_api::Error,
+    pub messages: Vec<Message>,
+    pub usage: Usage,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.source.fmt(f)
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// A model's tools and the limits of a run. A limit that is not set does not apply, apart from
+/// steps, of which there are 10.
+pub struct Agent {
+    client: Client,
+    tools: Vec<(Tool, Box<Handler>)>,
+    max_steps: u32,
+    max_tokens: Option<u64>,
+    max_cost: Option<f64>,
+    price: Option<Price>,
+}
+
+impl Agent {
+    pub fn new(client: Client) -> Self {
+        Self {
+            client,
+            tools: Vec::new(),
+            max_steps: 10,
+            max_tokens: None,
+            max_cost: None,
+            price: None,
+        }
+    }
+
+    /// Adds a tool and what runs it. It gets the arguments the model sent, which need not match
+    /// the tool's schema.
+    pub fn tool<F, Fut>(mut self, tool: Tool, run: F) -> Self
+    where
+        F: Fn(Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ToolResult> + Send + 'static,
+    {
+        self.tools
+            .push((tool, Box::new(move |arguments| Box::pin(run(arguments)))));
+        self
+    }
+
+    /// The most times the model is asked in a run; at least once.
+    pub fn max_steps(mut self, steps: u32) -> Self {
+        self.max_steps = steps;
+        self
+    }
+
+    /// Input and output tokens of all steps together.
+    pub fn max_tokens(mut self, tokens: u64) -> Self {
+        self.max_tokens = Some(tokens);
+        self
+    }
+
+    /// Dollars for all steps together, at the price of the model asked.
+    pub fn max_cost(mut self, dollars: f64, price: Price) -> Self {
+        self.max_cost = Some(dollars);
+        self.price = Some(price);
+        self
+    }
+
+    /// Runs the request, with the agent's tools added to it. Tools called in one reply run one
+    /// after another.
+    ///
+    /// A limit is looked at after each reply, since only then is its usage known, so the last step
+    /// can go past a token or cost limit. Tools asked for at a limit are not run.
+    ///
+    /// # Errors
+    ///
+    /// A call to the model failed. A tool that fails is not an error here: the model is told.
+    pub async fn run(&self, mut request: Request) -> Result<Outcome, Box<Error>> {
+        request.tools.extend(self.tools.iter().map(|(tool, _)| tool.clone()));
+        let mut usage = Usage::default();
+        let mut steps = 0;
+        loop {
+            let response = match self.client.send(&request).await {
+                Ok(response) => response,
+                Err(source) => {
+                    let messages = request.messages;
+                    return Err(Box::new(Error {
+                        source,
+                        messages,
+                        usage,
+                    }));
+                }
+            };
+            steps += 1;
+            usage.input_tokens += response.usage.input_tokens;
+            usage.output_tokens += response.usage.output_tokens;
+            usage.cached_input_tokens += response.usage.cached_input_tokens;
+            let cost = self.price.map(|price| price.of(usage));
+            request.messages.push(response.message.clone());
+
+            let calls: Vec<(&str, &str, &str)> = response
+                .message
+                .content
+                .iter()
+                .filter_map(|part| match part {
+                    Part::ToolCall { id, name, arguments } => Some((id.as_str(), name.as_str(), arguments.as_str())),
+                    _ => None,
+                })
+                .collect();
+            // A reply that was cut off or declined can hold calls that are not whole.
+            let unfinished = matches!(response.finish, FinishReason::Length | FinishReason::Refusal);
+            let stop = if calls.is_empty() || unfinished {
+                Some(Stop::Answered(response.finish.clone()))
+            } else if steps >= self.max_steps {
+                Some(Stop::StepLimit)
+            } else if self
+                .max_tokens
+                .is_some_and(|limit| usage.input_tokens.saturating_add(usage.output_tokens) >= limit)
+            {
+                Some(Stop::TokenLimit)
+            } else if self.max_cost.zip(cost).is_some_and(|(limit, cost)| cost >= limit) {
+                Some(Stop::CostLimit)
+            } else {
+                None
+            };
+
+            let mut results = Vec::with_capacity(calls.len());
+            for (id, name, arguments) in calls {
+                let result = match stop {
+                    None => self.call(name, arguments).await,
+                    Some(_) => Err("not run: the run had ended".to_owned()),
+                };
+                let is_error = result.is_err();
+                // Not every provider has a field that says a call failed.
+                let content = result.unwrap_or_else(|error| format!("Error: {error}"));
+                results.push(Part::ToolResult {
+                    call_id: id.to_owned(),
+                    content,
+                    is_error,
+                });
+            }
+            if !results.is_empty() {
+                request.messages.push(Message::new(Role::User, results));
+            }
+            if let Some(stop) = stop {
+                return Ok(Outcome {
+                    stop,
+                    response,
+                    messages: request.messages,
+                    usage,
+                    cost,
+                    steps,
+                });
+            }
+        }
+    }
+
+    async fn call(&self, name: &str, arguments: &str) -> ToolResult {
+        let Some((_, run)) = self.tools.iter().find(|(tool, _)| tool.name == name) else {
+            return Err(format!("there is no tool {name:?}"));
+        };
+        // Some providers send nothing for a tool without arguments.
+        let arguments = if arguments.trim().is_empty() { "{}" } else { arguments };
+        let arguments =
+            serde_json::from_str(arguments).map_err(|error| format!("the arguments are not JSON: {error}"))?;
+        run(arguments).await
+    }
+}

@@ -95,6 +95,11 @@ in the other, to accept requests in the OpenAI Chat Completions, Anthropic Messa
 | `lang-api` | Types, protocols and client. Providers are cargo features |
 | `lang-api-cli` | The `lang-api` command |
 
+## Agents
+
+[`lang-api-agent`](crates/lang-api-agent/README.md) runs the tools a model calls until it answers,
+within limits on steps, tokens and cost.
+
 ## License
 
 MIT

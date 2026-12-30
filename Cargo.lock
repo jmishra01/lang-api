@@ -756,6 +756,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lang-api-agent"
+version = "0.2.0"
+dependencies = [
+ "lang-api",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "lang-api-cli"
 version = "0.2.0"
 dependencies = [
