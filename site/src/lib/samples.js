@@ -1,5 +1,5 @@
 export const libraryToml = `[dependencies]
-lang-api = { git = "https://github.com/jmishra01/lang-api" }
+lang-api = "0.2"
 tokio = { version = "1", features = ["full"] }`;
 
 export const libraryRust = `use lang_api::{Client, Request};
@@ -15,23 +15,26 @@ async fn main() -> Result<(), lang_api::Error> {
     Ok(())
 }`;
 
-export const cli = `cargo install --git https://github.com/jmishra01/lang-api lang-api-cli
+export const cli = `cargo install lang-api-cli
 
 export OPENAI_API_KEY=...      # or ANTHROPIC_API_KEY, GEMINI_API_KEY
 lang-api models openai
 lang-api prompt openai:gpt-4o-mini "Write a short bedtime story"`;
 
-export const gatewayRun = `git clone https://github.com/jmishra01/lang-api
-cd lang-api
-OPENAI_API_KEY=... cargo run -p lang-api-gateway`;
+export const gatewayRun = `cargo install lang-api-gateway
+OPENAI_API_KEY=... lang-api-gateway`;
+
+export const gatewayDocker = `export LANG_API_GATEWAY_KEY=...   # clients must send this key
+docker run --rm -p 127.0.0.1:4000:4000 -e LANG_API_GATEWAY_KEY -e OPENAI_API_KEY \\
+  ghcr.io/jmishra01/lang-api-gateway:0.2.0`;
 
 export const gatewayCurl = `curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \\
   -d '{"model": "openai:gpt-4o-mini", "max_tokens": 100,
        "messages": [{"role": "user", "content": "Hi"}]}'`;
 
 export const agentToml = `[dependencies]
-lang-api = { git = "https://github.com/jmishra01/lang-api" }
-lang-api-agent = { git = "https://github.com/jmishra01/lang-api" }
+lang-api = "0.2"
+lang-api-agent = "0.2"
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }`;
 

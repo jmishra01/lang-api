@@ -21,7 +21,7 @@
 <main>
 
 <section class="hero wrap">
-  <p class="badge">Early: 0.2, unreleased</p>
+  <p class="badge">Early release: 0.2.0</p>
   <h1>One API for many LLM providers</h1>
   <p class="lead">A Rust library, command line tool, gateway and agent loop over OpenAI, Anthropic, Gemini and compatible servers.</p>
   <p class="actions">
@@ -69,7 +69,7 @@
 <section class="wrap" id="use">
   <h2>Four ways to use it</h2>
   <p>Models are named <code>provider:model</code>, so changing provider means changing one string. Building needs Rust 1.95 or newer.</p>
-  <p class="note">Install from git. The 0.1.0 releases on crates.io are an older version with a different, OpenAI-only API.</p>
+  <p class="note">Coming from 0.1.0? The API has changed; see the <a href="https://github.com/jmishra01/lang-api/blob/main/CHANGELOG.md">changelog</a>.</p>
 
   <article id="library">
     <h3>Library</h3>
@@ -88,7 +88,9 @@
     <pre><code>{samples.gatewayRun}</code></pre>
     <p>Then send it an Anthropic-format request that OpenAI answers:</p>
     <pre><code>{samples.gatewayCurl}</code></pre>
-    <p>No container image is published yet. To build one, run <code>docker build -t lang-api-gateway .</code> in the clone, and see the <a href="https://github.com/jmishra01/lang-api/tree/main/crates/lang-api-gateway#container">container instructions</a>.</p>
+    <p>Or run the container image, which is built for x86-64. It needs a gateway key, because inside a container the gateway listens to others:</p>
+    <pre><code>{samples.gatewayDocker}</code></pre>
+    <p>See the <a href="https://github.com/jmishra01/lang-api/tree/main/crates/lang-api-gateway#container">container instructions</a> for using a config file.</p>
   </article>
 
   <article id="agents">
@@ -178,6 +180,7 @@
 <footer class="wrap">
   <p>
     <a href="https://github.com/jmishra01/lang-api#readme">README</a>
+    <a href="https://docs.rs/lang-api">API docs</a>
     <a href="https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md">Roadmap</a>
     <a href="https://github.com/jmishra01/lang-api/blob/main/CHANGELOG.md">Changelog</a>
     <a href="https://github.com/jmishra01/lang-api/tree/main/crates/lang-api-gateway#readme">Gateway docs</a>
