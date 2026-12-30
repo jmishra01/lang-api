@@ -38,7 +38,9 @@ let session = serde_json::from_str(&saved)?;
 let next = agent.resume(session, Request::new("anthropic:claude-opus-5-6").user("And tomorrow?")).await?;
 ```
 
-The request gives the model, system prompt and settings again; a session does not keep them. The
+The request gives the model, system prompt and settings again; a session does not keep them. Claude
+models with thinking may refuse a saved conversation whose system prompt or tools have changed, so
+keep them as they were. The
 limits count the whole session. A session holds everything that was said, tool results and
 attached files included, so keep it as carefully as you would those. A run that fails also hands
 back its session.
@@ -99,6 +101,25 @@ Agent::new(Client::new()).tool(add, run_add).serve_mcp().await?;
 [`examples/mcp_server.rs`](examples/mcp_server.rs) is a whole server. MCP over HTTP is not supported
 yet, in either direction.
 
+## Subagents and handoffs
+
+A subagent is another agent that the model gives a task to. It works in a conversation of its own,
+with its own model, system prompt and tools, and only its answer comes back:
+
+```rust,ignore
+let lead = Agent::new(client)
+    .subagent("research", "Looks things up", researcher, Request::new(model).system("You research."))
+    .handoff("billing", "Takes billing questions", billing, Request::new(model).system("You bill."));
+```
+
+A handoff passes the whole conversation on: the other agent goes on with it and answers, and a
+resumed session goes to it too.
+
+The limits of the agent you run cover the whole tree. Steps, tokens and cost of subagents count
+towards them, and a subagent may use no more than they leave, or than its own. Give an agent its
+own `price` if its model costs otherwise; without one it is charged like the agent above it. An
+agent without a hook uses the one above, so its calls are still seen.
+
 ## Tools
 
 A tool that returns an error, a call for a tool that is not there and arguments that are not JSON
@@ -129,5 +150,5 @@ the hook changes arguments, the conversation still shows the model's.
 
 ## What is not here yet
 
-Streaming, MCP over HTTP and subagents. See the
+Streaming and MCP over HTTP. See the
 [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
