@@ -10,6 +10,10 @@ use crate::{
 };
 
 impl ServerProtocol for Anthropic {
+    fn format(&self) -> &'static str {
+        self.name()
+    }
+
     /// Blocks only Anthropic understands, such as thinking, are kept in [`Message::replay`]. A
     /// field with a cache breakpoint on one of its blocks is kept in [`Incoming::verbatim`].
     fn decode_request(&self, body: Value) -> Result<Incoming, Error> {

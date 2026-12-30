@@ -205,3 +205,46 @@ async fn cache_breakpoints_go_only_to_anthropic() {
     assert!(requests[0].contains("cache_control"));
     assert!(!requests[1].contains("cache_control"));
 }
+
+#[tokio::test]
+async fn a_gemini_client_reaches_another_provider() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY), ("200 OK", "", CHAT_STREAM)]);
+    let url = gateway(&provider, Some("k")).await;
+    let models = url.replace("/v1", "/v1beta/models");
+    let body = json!({ "contents": [{ "role": "user", "parts": [{ "text": "hi" }] }] });
+    let ask = |url: String| {
+        reqwest::Client::new()
+            .post(url)
+            .header("x-goog-api-key", "k")
+            .json(&body)
+    };
+
+    // A model name may hold slashes and colons of its own.
+    let reply = json_of(
+        ask(format!("{models}/chat:org/m:v2:generateContent"))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    let stream = ask(format!("{models}/chat:m:streamGenerateContent?alt=sse"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let as_array = ask(format!("{models}/chat:m:streamGenerateContent"))
+        .send()
+        .await
+        .unwrap();
+    let unknown = ask(format!("{models}/nope:m:generateContent")).send().await.unwrap();
+
+    assert_eq!(reply["candidates"][0]["content"]["parts"][0]["text"], "hello");
+    assert!(stream.starts_with("data: {"), "{stream}");
+    assert!(stream.contains("\"finishReason\":\"STOP\""), "{stream}");
+    assert!(!stream.contains("[DONE]"));
+    assert_eq!(as_array.status(), 400);
+    assert_eq!(json_of(unknown).await["error"]["status"], "NOT_FOUND");
+    assert!(requests.join().unwrap()[0].contains("\"model\":\"org/m:v2\""));
+}

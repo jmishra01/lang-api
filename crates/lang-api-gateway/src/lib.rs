@@ -1,5 +1,5 @@
-//! An HTTP server that accepts OpenAI Chat Completions and Anthropic Messages requests and sends
-//! each to the provider named in its `provider:model` string.
+//! An HTTP server that accepts OpenAI Chat Completions, Anthropic Messages and Gemini
+//! `generateContent` requests and sends each to the provider named in its `provider:model` string.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -7,13 +7,13 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use futures_util::stream;
-use lang_api::protocol::{Anthropic, OpenAiChat, ServerProtocol, StreamEncoder};
+use lang_api::protocol::{Anthropic, GenerateContent, OpenAiChat, ServerProtocol, StreamEncoder};
 use lang_api::{Client, Error, Event, EventStream};
 use serde_json::{Value, json};
 
@@ -25,6 +25,7 @@ const BODY_LIMIT: usize = 32 * 1024 * 1024;
 enum Format {
     OpenAi,
     Anthropic,
+    Gemini,
 }
 
 impl Format {
@@ -32,10 +33,24 @@ impl Format {
         match self {
             Self::OpenAi => Box::new(OpenAiChat::default()),
             Self::Anthropic => Box::new(Anthropic),
+            Self::Gemini => Box::new(GenerateContent),
         }
     }
 
     fn error_body(self, status: StatusCode, message: &str) -> Value {
+        if let Self::Gemini = self {
+            let kind = match status.as_u16() {
+                401 => "UNAUTHENTICATED",
+                403 => "PERMISSION_DENIED",
+                404 => "NOT_FOUND",
+                429 => "RESOURCE_EXHAUSTED",
+                503 | 529 => "UNAVAILABLE",
+                504 => "DEADLINE_EXCEEDED",
+                500.. => "INTERNAL",
+                _ => "INVALID_ARGUMENT",
+            };
+            return json!({ "error": { "code": status.as_u16(), "message": message, "status": kind } });
+        }
         let kind = match status.as_u16() {
             401 => "authentication_error",
             403 => "permission_error",
@@ -49,7 +64,7 @@ impl Format {
         let error = json!({ "type": kind, "message": message });
         match self {
             Self::OpenAi => json!({ "error": error }),
-            Self::Anthropic => json!({ "type": "error", "error": error }),
+            _ => json!({ "type": "error", "error": error }),
         }
     }
 
@@ -140,7 +155,8 @@ impl Gateway {
         };
         let value = |name| headers.get(name).and_then(|value| value.to_str().ok());
         let bearer = value(header::AUTHORIZATION).and_then(|value| value.strip_prefix("Bearer "));
-        let given = bearer.or_else(|| headers.get("x-api-key").and_then(|value| value.to_str().ok()));
+        let own = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        let given = bearer.or_else(|| own("x-api-key")).or_else(|| own("x-goog-api-key"));
         // Every byte is compared, so the time taken does not tell how much of a guess was right.
         given.is_some_and(|given| {
             given.len() == key.len() && given.bytes().zip(key.bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
@@ -148,37 +164,79 @@ impl Gateway {
     }
 }
 
-/// `POST /v1/chat/completions` and `POST /v1/messages`, served by the providers of `client`.
+/// `POST /v1/chat/completions`, `POST /v1/messages` and, under `/v1` and `/v1beta`,
+/// `POST models/{model}:generateContent` and `:streamGenerateContent?alt=sse`, served by the
+/// providers of `client`.
 ///
-/// With a `key`, a request must carry it as a bearer token or in `x-api-key`. Without one, anyone
+/// With a `key`, a request must carry it as a bearer token, in `x-api-key` or in `x-goog-api-key`. Without one, anyone
 /// who can reach the server can spend on the providers.
 pub fn router(client: Client, key: Option<String>) -> Router {
     Router::new()
         .route(
             "/v1/chat/completions",
-            post(|state, headers, body| handle(Format::OpenAi, state, headers, body)),
+            post(|state, headers, body| handle(Format::OpenAi, None, state, headers, body)),
         )
         .route(
             "/v1/messages",
-            post(|state, headers, body| handle(Format::Anthropic, state, headers, body)),
+            post(|state, headers, body| handle(Format::Anthropic, None, state, headers, body)),
         )
+        // A wildcard, since model names may hold slashes.
+        .route("/v1/models/{*target}", post(gemini))
+        .route("/v1beta/models/{*target}", post(gemini))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(Arc::new(Gateway { client, key }))
 }
 
+/// What the URL says, in the format that keeps the model and the choice to stream there.
+struct Target {
+    model: String,
+    stream: bool,
+}
+
+async fn gemini(
+    Path(target): Path<String>,
+    RawQuery(query): RawQuery,
+    state: State<Arc<Gateway>>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let sse = query.is_some_and(|query| query.split('&').any(|pair| pair == "alt=sse"));
+    let stream = match target.rsplit_once(':') {
+        Some((model, "generateContent")) => Ok((model, false)),
+        Some((model, "streamGenerateContent")) if sse => Ok((model, true)),
+        Some((_, "streamGenerateContent")) => Err(Failure::new(
+            StatusCode::BAD_REQUEST,
+            "streaming is only served with alt=sse",
+        )),
+        _ => Err(Failure::new(StatusCode::NOT_FOUND, "no such method")),
+    };
+    match stream {
+        Ok((model, stream)) => {
+            let target = Target {
+                model: model.to_owned(),
+                stream,
+            };
+            handle(Format::Gemini, Some(target), state, headers, body).await
+        }
+        Err(failure) => failure.respond(Format::Gemini),
+    }
+}
+
 async fn handle(
     format: Format,
+    target: Option<Target>,
     State(gateway): State<Arc<Gateway>>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    serve(format, &gateway, &headers, body)
+    serve(format, target, &gateway, &headers, body)
         .await
         .unwrap_or_else(|failure| failure.respond(format))
 }
 
 async fn serve(
     format: Format,
+    target: Option<Target>,
     gateway: &Gateway,
     headers: &HeaderMap,
     body: Result<Bytes, BytesRejection>,
@@ -198,16 +256,23 @@ async fn serve(
         ));
     }
     let body = body.map_err(|rejection| Failure::new(rejection.status(), rejection.body_text()))?;
-    let body: Value = serde_json::from_slice(&body)
+    let mut body: Value = serde_json::from_slice(&body)
         .map_err(|error| Failure::new(StatusCode::BAD_REQUEST, format!("the body is not JSON: {error}")))?;
+
+    if let (Some(target), Value::Object(fields)) = (&target, &mut body) {
+        fields.insert("model".to_owned(), json!(target.model));
+    }
 
     let codec = format.codec();
     let mut incoming = codec.decode_request(body).map_err(|error| Failure::request(&error))?;
+    if let Some(target) = target {
+        incoming.stream = target.stream;
+    }
     let spoken = gateway
         .client
         .protocol_of(&incoming.request.model)
         .map_err(|error| Failure::request(&error))?;
-    if spoken == codec.name() {
+    if spoken == codec.format() {
         incoming.request.extra = std::mem::take(&mut incoming.untranslated);
         incoming.request.extra.append(&mut incoming.verbatim);
     } else if !incoming.untranslated.is_empty() {
