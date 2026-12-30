@@ -11,16 +11,19 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# Tools from Model Context Protocol servers.
+# Model Context Protocol: use a server's tools, and serve your own.
 mcp = ["dep:rmcp", "dep:tokio"]
 
 [dependencies]
-rmcp = { workspace = true, optional = true, features = ["client", "transport-child-process"] }
+rmcp = { workspace = true, optional = true, features = ["client", "server", "transport-child-process", "transport-io"] }
 tokio = { workspace = true, optional = true, features = ["process"] }
 lang-api = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 
+[[example]]
+name = "mcp_server"
+required-features = ["mcp"]
+
 [dev-dependencies]
-rmcp = { workspace = true, features = ["server"] }
 tokio = { workspace = true, features = ["full"] }

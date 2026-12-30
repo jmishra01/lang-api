@@ -1,14 +1,17 @@
-//! Tools from a Model Context Protocol server.
+//! Model Context Protocol: tools from a server, and serving tools.
 
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
 use lang_api::Tool;
-use rmcp::ServiceExt;
-use rmcp::model::{CallToolRequestParams, ContentBlock, ResourceContents};
-use rmcp::service::{RoleClient, RunningService};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult,
+    PaginatedRequestParams, ResourceContents, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::{RequestContext, RoleClient, RoleServer, RunningService};
 use rmcp::transport::{IntoTransport, TokioChildProcess};
+use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::Command;
@@ -23,13 +26,13 @@ pub struct McpServer {
     prefix: String,
 }
 
-/// A server that could not be started or asked for its tools.
+/// An MCP connection that could not be made or kept.
 #[derive(Debug)]
 pub struct McpError(Box<dyn Error + Send + Sync>);
 
 impl fmt::Display for McpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "MCP server: {}", self.0)
+        write!(f, "MCP: {}", self.0)
     }
 }
 
@@ -113,6 +116,45 @@ impl Agent {
         self.add_server(server, true)
     }
 
+    /// Serves the agent's tools to an MCP client over this program's input and output, until the
+    /// client leaves. See [`Agent::serve_mcp_on`].
+    ///
+    /// The output carries the protocol, so tools and the hook must not print to it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Agent::serve_mcp_on`].
+    pub async fn serve_mcp(self) -> Result<(), McpError> {
+        let (read, write) = rmcp::transport::stdio();
+        self.serve_mcp_on(read, write).await
+    }
+
+    /// Serves the agent's tools to an MCP client over a stream, until the client leaves. No model
+    /// is asked, so the limits of a run do not apply. The hook sees each call, and a tool that
+    /// needs approval is refused without one. Calls can run at the same time.
+    ///
+    /// # Errors
+    ///
+    /// A tool's parameters are not a JSON object, or the client did not speak MCP.
+    pub async fn serve_mcp_on<R, W>(self, read: R, write: W) -> Result<(), McpError>
+    where
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+    {
+        let tools = self
+            .tools
+            .iter()
+            .map(|entry| served(&entry.tool))
+            .collect::<Result<Vec<_>, _>>()?;
+        let server = Served { agent: self, tools };
+        let running = server
+            .serve((read, write))
+            .await
+            .map_err(|error| McpError(error.into()))?;
+        running.waiting().await.map_err(|error| McpError(error.into()))?;
+        Ok(())
+    }
+
     fn add_server(mut self, server: &McpServer, needs_approval: bool) -> Self {
         for tool in &server.tools {
             let remote = tool.name.clone();
@@ -161,5 +203,56 @@ async fn call(client: Arc<RunningService<RoleClient, ()>>, name: String, argumen
         Err(text)
     } else {
         Ok(text)
+    }
+}
+
+/// An agent's tools as an MCP server.
+struct Served {
+    agent: Agent,
+    tools: Vec<rmcp::model::Tool>,
+}
+
+fn served(tool: &Tool) -> Result<rmcp::model::Tool, McpError> {
+    let Value::Object(schema) = tool.parameters.clone() else {
+        let error = format!("the parameters of tool {:?} are not an object", tool.name);
+        return Err(McpError(error.into()));
+    };
+    Ok(rmcp::model::Tool::new(
+        tool.name.clone(),
+        tool.description.clone(),
+        schema,
+    ))
+}
+
+impl ServerHandler for Served {
+    fn get_info(&self) -> ServerConfig {
+        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
+        info.server_info = Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+        info
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult::with_all_items(self.tools.clone()))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let name = request.name;
+        if !self.tools.iter().any(|tool| tool.name == name) {
+            return Err(ErrorData::invalid_params(format!("there is no tool {name:?}"), None));
+        }
+        let arguments = Value::Object(request.arguments.unwrap_or_default()).to_string();
+        let result = match self.agent.call(&context.id.to_string(), &name, &arguments).await {
+            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
+        };
+        Ok(result.into())
     }
 }
