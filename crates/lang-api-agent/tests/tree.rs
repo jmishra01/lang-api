@@ -38,11 +38,7 @@ fn agent(url: &str) -> Agent {
 }
 
 fn price(input: f64) -> Price {
-    Price {
-        input,
-        output: 0.0,
-        cached_input: None,
-    }
+    Price::new(input, 0.0)
 }
 
 fn request(system: &str) -> Request {
@@ -115,11 +111,7 @@ async fn a_hook_sees_the_calls_of_a_subagent_that_has_none() {
         answer("done"),
         answer("done"),
     ]);
-    let delete = Tool {
-        name: "delete".into(),
-        description: "Deletes".into(),
-        parameters: json!({ "type": "object" }),
-    };
+    let delete = Tool::new("delete", "Deletes", json!({ "type": "object" }));
     let worker = agent(&url).tool_with_approval(delete, async |_| Ok("deleted".into()));
     let lead = agent(&url)
         .subagent("work", "Works", worker, request("You work."))

@@ -78,10 +78,9 @@ impl McpServer {
         let listed = client.list_all_tools().await.map_err(|error| McpError(error.into()))?;
         let tools = listed
             .into_iter()
-            .map(|tool| Tool {
-                name: tool.name.into_owned(),
-                description: tool.description.unwrap_or_default().into_owned(),
-                parameters: Value::Object(Arc::unwrap_or_clone(tool.input_schema)),
+            .map(|tool| {
+                let parameters = Value::Object(Arc::unwrap_or_clone(tool.input_schema));
+                Tool::new(tool.name, tool.description.unwrap_or_default(), parameters)
             })
             .collect();
         Ok(Self {

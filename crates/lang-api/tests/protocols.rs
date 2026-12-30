@@ -8,11 +8,11 @@ fn weather_request() -> Request {
     Request::new("unused:model")
         .system("Be brief.")
         .user("Weather in Pune?")
-        .tool(Tool {
-            name: "weather".into(),
-            description: "Current weather".into(),
-            parameters: json!({ "type": "object", "properties": { "city": { "type": "string" } } }),
-        })
+        .tool(Tool::new(
+            "weather",
+            "Current weather",
+            json!({ "type": "object", "properties": { "city": { "type": "string" } } }),
+        ))
 }
 
 fn openai_reply() -> Value {
@@ -44,14 +44,7 @@ fn both_protocols_decode_to_the_same_meaning() {
         Anthropic.decode(anthropic_reply()).unwrap(),
     ] {
         assert_eq!(response.finish, FinishReason::ToolCalls);
-        assert_eq!(
-            response.usage,
-            Usage {
-                input_tokens: 30,
-                output_tokens: 5,
-                cached_input_tokens: 10
-            }
-        );
+        assert_eq!(response.usage, usage(30, 5, 10));
         assert!(matches!(
             &response.message.content[..],
             [Part::ToolCall { name, arguments, .. }] if name == "weather" && arguments == r#"{"city":"Pune"}"#
@@ -238,14 +231,7 @@ fn chat_decodes_to_the_shared_meaning() {
 
     assert_eq!(response.finish, FinishReason::ToolCalls);
     assert_eq!(response.text(), "Checking.");
-    assert_eq!(
-        response.usage,
-        Usage {
-            input_tokens: 30,
-            output_tokens: 5,
-            cached_input_tokens: 10
-        }
-    );
+    assert_eq!(response.usage, usage(30, 5, 10));
 }
 
 #[test]
@@ -358,14 +344,7 @@ fn gemini_decodes_to_the_shared_meaning() {
     let response = Gemini.decode(gemini_reply()).unwrap();
 
     assert_eq!(response.finish, FinishReason::ToolCalls);
-    assert_eq!(
-        response.usage,
-        Usage {
-            input_tokens: 30,
-            output_tokens: 5,
-            cached_input_tokens: 10
-        }
-    );
+    assert_eq!(response.usage, usage(30, 5, 10));
     assert!(matches!(
         &response.message.content[..],
         [Part::ToolCall { name, arguments, .. }] if name == "weather" && arguments == r#"{"city":"Pune"}"#
@@ -770,4 +749,12 @@ fn what_a_declining_model_left_half_done_is_dropped() {
     assert_eq!(replay.items, [text, search, found, fallback, thinking, call]);
     // Nothing is lost from the reply as received.
     assert_eq!(response.raw["content"].as_array().unwrap().len(), 9);
+}
+
+fn usage(input: u64, output: u64, cached: u64) -> Usage {
+    let mut usage = Usage::default();
+    usage.input_tokens = input;
+    usage.output_tokens = output;
+    usage.cached_input_tokens = cached;
+    usage
 }

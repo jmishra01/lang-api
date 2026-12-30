@@ -30,7 +30,6 @@
 //!
 //! Failed requests are retried; see [`Client::max_retries`] and [`Client::timeout`].
 
-pub mod debug;
 pub mod protocol;
 
 mod client;
@@ -43,7 +42,7 @@ mod stream;
 mod types;
 
 pub use client::Client;
-pub use error::Error;
+pub use error::{Error, HttpError};
 pub use stream::{Event, EventStream};
 pub use types::{
     Cache, Effort, Fallback, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Tool,

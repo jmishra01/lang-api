@@ -20,7 +20,7 @@ async fn main() -> ExitCode {
 async fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match args {
         [command, provider] if command == "models" => {
-            let models = Client::from_env().list_models(provider).await?;
+            let models = Client::from_env().list_models_raw(provider).await?;
             println!("{}", serde_json::to_string_pretty(&models)?);
         }
         [command, model, text @ ..] if command == "prompt" && !text.is_empty() => {

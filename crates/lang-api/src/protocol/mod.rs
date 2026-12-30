@@ -66,6 +66,7 @@ pub trait StreamEncoder: Send {
 
 /// A decoded request.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Incoming {
     pub request: Request,
     /// Whether the reply should be streamed.
@@ -81,6 +82,19 @@ pub struct Incoming {
     /// should move them to [`Request::extra`] if the provider speaks this protocol, where they
     /// replace the translated fields, and can ignore them otherwise.
     pub verbatim: Map<String, Value>,
+}
+
+impl Incoming {
+    /// A request for a whole reply, with every field translated.
+    pub fn new(request: Request) -> Self {
+        Self {
+            request,
+            stream: false,
+            include_usage: false,
+            untranslated: Map::new(),
+            verbatim: Map::new(),
+        }
+    }
 }
 
 pub trait Protocol: Send + Sync {

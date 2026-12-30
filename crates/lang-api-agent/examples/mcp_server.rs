@@ -7,15 +7,15 @@ use serde_json::json;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let add = Tool {
-        name: "add".into(),
-        description: "Adds two whole numbers".into(),
-        parameters: json!({
+    let add = Tool::new(
+        "add",
+        "Adds two whole numbers",
+        json!({
             "type": "object",
             "properties": { "a": { "type": "integer" }, "b": { "type": "integer" } },
             "required": ["a", "b"],
         }),
-    };
+    );
     // No model is asked, so the client needs no provider.
     let agent = Agent::new(Client::new()).tool(add, async |arguments| {
         let number = |name: &str| arguments[name].as_i64().ok_or("two whole numbers are needed");

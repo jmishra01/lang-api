@@ -60,11 +60,7 @@ fn a_request_survives_a_round_trip() {
                 })
                 .to_vec(),
         ))
-        .tool(Tool {
-            name: "weather".into(),
-            description: "Current weather".into(),
-            parameters: json!({ "type": "object" }),
-        })
+        .tool(Tool::new("weather", "Current weather", json!({ "type": "object" })))
         .effort(Effort::Low)
         .schema(json!({ "type": "object" }));
     request.max_output_tokens = Some(50);
@@ -192,4 +188,16 @@ fn a_stream_survives_a_round_trip() {
     assert_eq!(response.finish, FinishReason::ToolCalls);
     assert_eq!(response.usage, done.usage);
     assert_eq!(response.model, "answered");
+}
+
+#[test]
+fn builders_set_the_fields_that_struct_literals_used_to() {
+    let request = Request::new("m")
+        .max_output_tokens(50)
+        .temperature(0.5)
+        .extra("user", "me");
+
+    assert_eq!(request.max_output_tokens, Some(50));
+    assert_eq!(request.temperature, Some(0.5));
+    assert_eq!(request.extra["user"], "me");
 }

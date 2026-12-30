@@ -181,6 +181,7 @@ struct Gateway {
 /// What a gateway is made of. [`Setup::new`] takes anyone, knows no shorter names, sets no
 /// prices, keeps no replies,
 /// checks nothing and does not serve its metrics.
+#[non_exhaustive]
 pub struct Setup {
     pub client: Client,
     pub routing: Routing,

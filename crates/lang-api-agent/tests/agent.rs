@@ -23,11 +23,7 @@ fn agent(url: &str) -> Agent {
     let client = Client::new()
         .provider_at("local", OpenAiChat::compatible(), "", url)
         .max_retries(0);
-    let add = Tool {
-        name: "add".into(),
-        description: "Adds two numbers".into(),
-        parameters: json!({ "type": "object" }),
-    };
+    let add = Tool::new("add", "Adds two numbers", json!({ "type": "object" }));
     Agent::new(client).tool(add, async |arguments| {
         let number = |name: &str| arguments[name].as_i64().ok_or("not a number");
         Ok((number("a")? + number("b")?).to_string())
@@ -67,11 +63,7 @@ async fn tools_run_and_their_errors_go_back_to_the_model() {
 
 #[tokio::test]
 async fn each_limit_stops_the_run_without_running_more_tools() {
-    let price = Price {
-        input: 1e6,
-        output: 0.0,
-        cached_input: None,
-    };
+    let price = Price::new(1e6, 0.0);
     for (limit, stop) in [(0, Stop::StepLimit), (1, Stop::TokenLimit), (2, Stop::CostLimit)] {
         let (url, requests) = serve_each(vec![("200 OK", "", CALLS)]);
         let agent = match limit {
@@ -115,11 +107,7 @@ async fn a_failed_call_keeps_what_had_happened() {
 fn guarded(url: &str) -> (Agent, Arc<Mutex<u32>>) {
     let ran = Arc::new(Mutex::new(0));
     let count = ran.clone();
-    let add = Tool {
-        name: "add".into(),
-        description: "Adds two numbers".into(),
-        parameters: json!({ "type": "object" }),
-    };
+    let add = Tool::new("add", "Adds two numbers", json!({ "type": "object" }));
     let client = Client::new().provider_at("local", OpenAiChat::compatible(), "", url);
     let agent = Agent::new(client).tool_with_approval(add, move |arguments| {
         *count.lock().unwrap() += 1;

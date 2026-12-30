@@ -43,11 +43,7 @@ fn a_request_survives_a_round_trip() {
             }],
         ))
         .message(Message::tool_result("1", "31C"))
-        .tool(Tool {
-            name: "weather".into(),
-            description: "Current weather".into(),
-            parameters: json!({ "type": "object" }),
-        })
+        .tool(Tool::new("weather", "Current weather", json!({ "type": "object" })))
         .effort(Effort::Low)
         .schema(json!({ "type": "object" }))
         .fallback(Fallback::Models(vec!["other".into()]))

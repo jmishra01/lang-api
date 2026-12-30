@@ -45,3 +45,6 @@ jobs:
       - uses: actions/checkout@v7
       # Builds with the latest stable Rust, not the minimum in rust-toolchain.toml.
       - uses: obi1kenobi/cargo-semver-checks-action@v2
+        with:
+          # Only the gateway's endpoints and config are promised, not its library.
+          exclude: lang-api-gateway

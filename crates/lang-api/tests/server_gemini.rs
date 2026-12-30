@@ -91,14 +91,14 @@ fn a_request_is_read() {
     );
     assert_eq!(
         request.tools,
-        [Tool {
-            name: "weather".into(),
-            description: String::new(),
-            parameters: json!({
+        [Tool::new(
+            "weather",
+            "",
+            json!({
                 "type": "object",
                 "properties": { "city_name": { "anyOf": [{ "type": "string" }, { "type": "null" }] } }
-            }),
-        }]
+            })
+        )]
     );
     assert_eq!(
         request.schema,

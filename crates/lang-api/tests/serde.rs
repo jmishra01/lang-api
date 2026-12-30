@@ -14,10 +14,10 @@ fn a_conversation_comes_back_as_it_was() {
             arguments: "{}".into(),
         }],
     );
-    reply.replay = Some(Replay {
-        protocol: "anthropic-messages".into(),
-        items: vec![json!({ "type": "thinking", "signature": "sig" })],
-    });
+    reply.replay = Some(Replay::new(
+        "anthropic-messages",
+        vec![json!({ "type": "thinking", "signature": "sig" })],
+    ));
     let picture = Part::Image(Source::bytes("image/png", [0, 1, 255]));
     let messages = vec![
         Message::new(Role::User, vec![picture, Part::Text("add".into())]),
