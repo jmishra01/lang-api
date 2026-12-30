@@ -1,0 +1,18 @@
+[package]
+name = "lang-api-agent"
+description = "A tool loop with limits for any LLM provider (early release)"
+readme = "README.md"
+keywords = ["llm", "ai", "agent", "tools"]
+categories = ["api-bindings"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lang-api.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }

@@ -29,6 +29,7 @@
 - Guardrail hooks before and after a call in the gateway, with optional redaction of secrets.
 - A Prometheus `/metrics` endpoint in the gateway, off unless the config file sets it.
 - OpenTelemetry GenAI traces from the gateway, with the `otel` build feature.
+- New crate `lang-api-agent`: a tool loop with step, token and cost limits.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.
