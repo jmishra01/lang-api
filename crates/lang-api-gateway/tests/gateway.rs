@@ -15,7 +15,11 @@ async fn gateway(provider: &str, key: Option<&str>) -> String {
         .provider_at("chat", OpenAiChat::default(), "secret", provider)
         .provider_at("claude", Anthropic, "secret", provider)
         .max_retries(0);
-    let router = lang_api_gateway::router(client, key.map(str::to_owned));
+    let router = lang_api_gateway::router(
+        client,
+        [("fast".to_owned(), "chat:real".to_owned())].into(),
+        key.map(str::to_owned),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -247,4 +251,25 @@ async fn a_gemini_client_reaches_another_provider() {
     assert_eq!(as_array.status(), 400);
     assert_eq!(json_of(unknown).await["error"]["status"], "NOT_FOUND");
     assert!(requests.join().unwrap()[0].contains("\"model\":\"org/m:v2\""));
+}
+
+#[tokio::test]
+async fn an_alias_stands_for_its_model() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY), ("200 OK", "", CHAT_STREAM)]);
+    let url = gateway(&provider, None).await;
+    let mut body = ask("fast");
+
+    let status = post(format!("{url}/chat/completions"), &body).await.status();
+    body["stream"] = json!(true);
+    let stream = post(format!("{url}/chat/completions"), &body)
+        .await
+        .text()
+        .await
+        .unwrap();
+
+    assert_eq!(status, 200);
+    assert!(stream.contains("\"model\":\"fast\""), "{stream}");
+    for request in requests.join().unwrap() {
+        assert!(request.contains("\"model\":\"real\""), "{request}");
+    }
 }

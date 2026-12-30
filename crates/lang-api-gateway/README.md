@@ -28,7 +28,28 @@ calls, not the newer Interactions API. Streaming needs `?alt=sse`, and the key g
 | `LANG_API_GATEWAY_ADDRESS` | Where to listen; `127.0.0.1:4000` by default |
 | `LANG_API_GATEWAY_KEY` | Key that clients must send. Required to listen beyond this machine |
 
-Providers are those of `Client::from_env`. The server speaks plain HTTP; put TLS in front of it
+## Config file
+
+Without one, the providers are those of `Client::from_env`. To choose them, and to give models
+shorter names, point `LANG_API_GATEWAY_CONFIG` at a TOML file:
+
+```toml
+[providers.openai]
+api = "openai"              # openai, openai-chat, anthropic or gemini
+key_env = "OPENAI_API_KEY"  # the variable that holds the key
+
+[providers.local]
+api = "openai-chat"
+base_url = "http://localhost:11434/v1"  # key_env is optional with a base_url
+
+[models]
+fast = "openai:gpt-4o-mini"
+```
+
+Only the providers in the file are used. A client can ask for `fast` or for any
+`provider:model`. A key written into the file is refused.
+
+The server speaks plain HTTP; put TLS in front of it
 before it crosses a network.
 
 ## What is refused or left out

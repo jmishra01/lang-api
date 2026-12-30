@@ -1,6 +1,9 @@
 //! An HTTP server that accepts OpenAI Chat Completions, Anthropic Messages and Gemini
 //! `generateContent` requests and sends each to the provider named in its `provider:model` string.
 
+pub mod config;
+
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -144,6 +147,8 @@ impl Failure {
 
 struct Gateway {
     client: Client,
+    /// Aliases for `provider:model` strings.
+    models: HashMap<String, String>,
     key: Option<String>,
 }
 
@@ -166,11 +171,11 @@ impl Gateway {
 
 /// `POST /v1/chat/completions`, `POST /v1/messages` and, under `/v1` and `/v1beta`,
 /// `POST models/{model}:generateContent` and `:streamGenerateContent?alt=sse`, served by the
-/// providers of `client`.
+/// providers of `client`. A model named in `models` stands for its `provider:model` there.
 ///
 /// With a `key`, a request must carry it as a bearer token, in `x-api-key` or in `x-goog-api-key`. Without one, anyone
 /// who can reach the server can spend on the providers.
-pub fn router(client: Client, key: Option<String>) -> Router {
+pub fn router(client: Client, models: HashMap<String, String>, key: Option<String>) -> Router {
     Router::new()
         .route(
             "/v1/chat/completions",
@@ -184,7 +189,7 @@ pub fn router(client: Client, key: Option<String>) -> Router {
         .route("/v1/models/{*target}", post(gemini))
         .route("/v1beta/models/{*target}", post(gemini))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .with_state(Arc::new(Gateway { client, key }))
+        .with_state(Arc::new(Gateway { client, models, key }))
 }
 
 /// What the URL says, in the format that keeps the model and the choice to stream there.
@@ -268,9 +273,11 @@ async fn serve(
     if let Some(target) = target {
         incoming.stream = target.stream;
     }
+    let model = gateway.models.get(&incoming.request.model);
+    let model = model.unwrap_or(&incoming.request.model).clone();
     let spoken = gateway
         .client
-        .protocol_of(&incoming.request.model)
+        .protocol_of(&model)
         .map_err(|error| Failure::request(&error))?;
     if spoken == codec.format() {
         incoming.request.extra = std::mem::take(&mut incoming.untranslated);
@@ -283,13 +290,15 @@ async fn serve(
         ));
     }
 
-    if incoming.stream {
+    // Built first: until the provider names its model, a stream repeats the one asked for.
+    let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
+    incoming.request.model = model;
+    if let Some(encoder) = encoder {
         let events = gateway
             .client
             .stream(&incoming.request)
             .await
             .map_err(|error| Failure::provider(&error))?;
-        let encoder = codec.stream_encoder(&incoming);
         return Ok(reply_stream(format, events, encoder));
     }
     let reply = gateway
