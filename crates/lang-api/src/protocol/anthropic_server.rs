@@ -410,7 +410,7 @@ fn decode_message(message: &Value) -> Result<Message, Error> {
     let mut message = Message::new(role, content);
     if own {
         message.replay = Some(Replay {
-            protocol: Anthropic.name(),
+            protocol: Anthropic.name().into(),
             items: blocks.clone(),
         });
     }

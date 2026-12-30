@@ -11,7 +11,7 @@ let agent = Agent::new(Client::from_env())
     .max_tokens(20_000);
 
 let run = agent.run(Request::new("anthropic:claude-opus-5-6").user("Umbrella in Pune?")).await?;
-println!("{:?}: {}", run.stop, run.response.text());
+println!("{:?}: {}", run.stop, run.text());
 ```
 
 ## Limits
@@ -25,6 +25,25 @@ println!("{:?}: {}", run.stop, run.response.text());
 A step's usage is known only when its reply arrives, so the last step can go past a token or cost
 limit. Tools the model asks for at a limit are not run; each gets a result saying so, and the
 conversation can be sent again to go on.
+
+## Sessions
+
+A run's `session` holds the conversation, the usage and the number of steps. Save it, as JSON for
+example, and go on with it later:
+
+```rust,ignore
+let saved = serde_json::to_string(&run.session)?;
+// Later, perhaps in another process:
+let session = serde_json::from_str(&saved)?;
+let next = agent.resume(session, Request::new("anthropic:claude-opus-5-6").user("And tomorrow?")).await?;
+```
+
+The request gives the model, system prompt and settings again; a session does not keep them. The
+limits count the whole session. A session holds everything that was said, tool results and
+attached files included, so keep it as carefully as you would those. A run that fails also hands
+back its session.
+
+Saving happens between runs: a run that is waiting for approval cannot be saved and left.
 
 ## Tools
 
@@ -51,10 +70,10 @@ let agent = Agent::new(client)
 ```
 
 `Allow` approves a call, so look at `needs_approval` before returning it. The hook may take as long
-as it likes, and the run waits for it in memory: a run cannot yet be saved and resumed later. When
+as it likes, and the run waits for it in memory. When
 the hook changes arguments, the conversation still shows the model's.
 
 ## What is not here yet
 
-Streaming, saved sessions, MCP and subagents. See the
+Streaming, compaction of long conversations, MCP and subagents. See the
 [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).

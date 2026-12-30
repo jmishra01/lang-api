@@ -760,6 +760,7 @@ name = "lang-api-agent"
 version = "0.2.0"
 dependencies = [
  "lang-api",
+ "serde",
  "serde_json",
  "tokio",
 ]

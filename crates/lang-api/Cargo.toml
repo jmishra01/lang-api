@@ -17,6 +17,8 @@ anthropic = []
 gemini = []
 # `Client::extract`, which reads a reply into your own type.
 schemars = ["dep:schemars", "dep:serde"]
+# Lets messages and usage be saved and read back.
+serde = ["dep:serde"]
 
 [dependencies]
 schemars = { workspace = true, optional = true }
