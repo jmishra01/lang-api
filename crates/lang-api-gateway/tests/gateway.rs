@@ -6,8 +6,9 @@ mod server;
 use lang_api::Client;
 use lang_api::protocol::{Anthropic, OpenAiChat};
 use lang_api_gateway::Setup;
-use lang_api_gateway::access::{Access, Caller, Owner};
+use lang_api_gateway::access::{Access, Caller, Owner, Who};
 use lang_api_gateway::cache::Cache;
+use lang_api_gateway::guard::{Guardrail, RedactSecrets};
 use lang_api_gateway::routing::{Routing, Target};
 use lang_api_gateway::spend::{Budget, Period, Price, Spend};
 use reqwest::Response;
@@ -559,4 +560,48 @@ async fn the_same_request_is_answered_from_the_cache_for_the_same_team_only() {
         expected.map(|cache| (cache.to_owned(), true))
     );
     assert_eq!(requests.join().unwrap().len(), 4);
+}
+
+/// Refuses one word, and changes the reply.
+struct House;
+
+impl Guardrail for House {
+    fn before(&self, _: &Who, body: &mut Value) -> Result<(), String> {
+        let refused = body.to_string().contains("forbidden");
+        (!refused).then_some(()).ok_or_else(|| "not that".to_owned())
+    }
+
+    fn checks_replies(&self) -> bool {
+        true
+    }
+
+    fn after(&self, _: &Who, reply: &mut lang_api::Response) -> Result<(), String> {
+        reply.message.content = vec![lang_api::Part::Text("checked".into())];
+        reply.message.replay = None;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn guardrails_see_a_call_before_and_after() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY)]);
+    let mut setup = Setup::new(Client::new().provider_at("chat", OpenAiChat::default(), "secret", &provider));
+    setup.guardrails = vec![Box::new(RedactSecrets), Box::new(House)];
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, lang_api_gateway::router(setup)).await.unwrap() });
+    let say = |text: &str| json!({ "model": "chat:m", "messages": [{ "role": "user", "content": text }] });
+    let key = format!("sk-{:1<30}", "");
+
+    let reply = json_of(post(url.clone(), &say(&format!("my key is {key}"))).await).await;
+    let refused = post(url.clone(), &say("forbidden")).await;
+    let mut streamed = say("hi");
+    streamed["stream"] = json!(true);
+    let streamed = post(url, &streamed).await;
+
+    assert_eq!(reply["choices"][0]["message"]["content"], "checked");
+    assert_eq!((refused.status().as_u16(), streamed.status().as_u16()), (400, 400));
+    assert_eq!(json_of(refused).await["error"]["message"], "not that");
+    let requests = requests.join().unwrap();
+    assert!(requests[0].contains("my key is [redacted]") && !requests[0].contains(&key));
 }

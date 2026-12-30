@@ -1,4 +1,4 @@
-//! The file that names the gateway's providers, models, callers, budgets and cache. Keys stay in the environment.
+//! The file that names the gateway's providers, models, callers, budgets, cache and guardrails. Keys stay in the environment.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use crate::Setup;
 use crate::access::{Access, Caller, Owner};
 use crate::cache::Cache;
+use crate::guard::{Guardrail, RedactSecrets};
 use crate::routing::{COOLDOWN, Routing, Target};
 use crate::spend::{Budget, Period, Price, Spend};
 
@@ -33,6 +34,15 @@ struct File {
     prices: BTreeMap<String, Cost>,
     spend: Option<Store>,
     cache: Option<Keep>,
+    #[serde(default)]
+    guardrails: Guards,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Guards {
+    #[serde(default)]
+    redact_secrets: bool,
 }
 
 #[derive(Deserialize)]
@@ -131,7 +141,7 @@ enum Api {
     Gemini,
 }
 
-/// The providers, model names, gateway keys and budgets and cache that a TOML file sets. `env` reads an environment variable.
+/// The providers, model names, gateway keys and budgets, cache and guardrails that a TOML file sets. `env` reads an environment variable.
 ///
 /// # Errors
 ///
@@ -205,12 +215,17 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         }
         None => Cache::default(),
     };
+    let mut guardrails: Vec<Box<dyn Guardrail>> = Vec::new();
+    if file.guardrails.redact_secrets {
+        guardrails.push(Box::new(RedactSecrets));
+    }
     Ok(Setup {
         client,
         routing: Routing::new(models, cooldown),
         access,
         spend,
         cache,
+        guardrails,
     })
 }
 

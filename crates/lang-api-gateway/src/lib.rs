@@ -4,6 +4,7 @@
 pub mod access;
 pub mod cache;
 pub mod config;
+pub mod guard;
 pub mod routing;
 pub mod spend;
 
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 
 use crate::access::{Access, Refusal, Who};
 use crate::cache::Cache;
+use crate::guard::Guardrail;
 use crate::routing::Routing;
 use crate::spend::{Period, Spend};
 
@@ -166,16 +168,20 @@ struct Gateway {
     access: Access,
     spend: Arc<Spend>,
     cache: Cache,
+    guardrails: Vec<Box<dyn Guardrail>>,
 }
 
 /// What a gateway is made of. [`Setup::new`] takes anyone, knows no shorter names, sets no
-/// prices and keeps no replies.
+/// prices, keeps no replies
+/// and checks nothing.
 pub struct Setup {
     pub client: Client,
     pub routing: Routing,
     pub access: Access,
     pub spend: Spend,
     pub cache: Cache,
+    /// Each sees a call in turn.
+    pub guardrails: Vec<Box<dyn Guardrail>>,
 }
 
 impl Setup {
@@ -186,6 +192,7 @@ impl Setup {
             access: Access::default(),
             spend: Spend::default(),
             cache: Cache::default(),
+            guardrails: Vec::new(),
         }
     }
 }
@@ -244,6 +251,7 @@ pub fn router(setup: Setup) -> Router {
         access,
         spend,
         cache,
+        guardrails,
     } = setup;
     Router::new()
         .route(
@@ -265,6 +273,7 @@ pub fn router(setup: Setup) -> Router {
             access,
             spend: Arc::new(spend),
             cache,
+            guardrails,
         }))
 }
 
@@ -357,6 +366,12 @@ async fn serve(
         fields.insert("model".to_owned(), json!(target.model));
     }
 
+    for guardrail in &gateway.guardrails {
+        guardrail
+            .before(&who, &mut body)
+            .map_err(|why| Failure::new(StatusCode::BAD_REQUEST, why))?;
+    }
+
     // The whole request and whose it is: only an identical one gets the same reply.
     let asked = gateway.cache.is_on().then(|| {
         let scope = who.team.as_ref().map_or(("key", &who.key), |_| ("team", &who.team));
@@ -367,6 +382,12 @@ async fn serve(
     let mut incoming = codec.decode_request(body).map_err(|error| Failure::request(&error))?;
     if let Some(target) = target {
         incoming.stream = target.stream;
+    }
+    if incoming.stream && gateway.guardrails.iter().any(|guardrail| guardrail.checks_replies()) {
+        return Err(Failure::new(
+            StatusCode::BAD_REQUEST,
+            "streaming is not served here: replies are checked whole",
+        ));
     }
     // Streams are neither kept nor answered from what is kept.
     let asked = asked.filter(|_| !incoming.stream);
@@ -386,7 +407,7 @@ async fn serve(
     let (answer, model) = attempt(&gateway, &who, codec.as_ref(), &incoming).await?;
     let meter = Meter {
         spend: gateway.spend.clone(),
-        who,
+        who: who.clone(),
         model,
     };
     match (answer, encoder) {
@@ -400,8 +421,13 @@ async fn serve(
             }
             Ok(reply_stream(format, first, events, encoder))
         }
-        (Answer::Whole(reply), None) => {
+        (Answer::Whole(mut reply), None) => {
             meter.record(reply.usage);
+            for guardrail in &gateway.guardrails {
+                guardrail
+                    .after(&who, &mut reply)
+                    .map_err(|why| Failure::new(StatusCode::BAD_REQUEST, why))?;
+            }
             let body = codec
                 .encode_response(&reply)
                 .map_err(|error| Failure::provider(&error))?

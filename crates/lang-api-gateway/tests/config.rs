@@ -47,6 +47,9 @@ fn providers_and_aliases_are_read() {
         [cache]
         ttl_seconds = 60
 
+        [guardrails]
+        redact_secrets = true
+
         [spend]
         file = "spend.json"
         "#,
@@ -54,6 +57,7 @@ fn providers_and_aliases_are_read() {
     )
     .unwrap();
     assert!(setup.cache.is_on());
+    assert_eq!(setup.guardrails.len(), 1);
     let (client, routing, access, spend) = (setup.client, setup.routing, setup.access, setup.spend);
 
     assert_eq!(client.protocol_of("work:m").unwrap(), "anthropic-messages");

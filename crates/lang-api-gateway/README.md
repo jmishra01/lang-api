@@ -146,6 +146,25 @@ starts empty, and each instance has its own.
 
 Leave it off where the same question should get a new answer each time.
 
+### Guardrails
+
+To keep secrets that turn up in prompts, files read by tools and the like from reaching a
+provider:
+
+```toml
+[guardrails]
+redact_secrets = true
+```
+
+Text in a request that looks like a secret is replaced with `[redacted]`: OpenAI, Anthropic,
+Google, GitHub, Slack and AWS keys, and PEM private keys. The log says how many, not what. This is
+a safety net, not a guarantee: a secret in another form passes, gateway keys included, and so does
+one inside an image or an attached file, or split between two pieces of text. Replies are not
+changed.
+
+A program that builds its own gateway can add checks of its own, before and after each call, with
+the `Guardrail` trait. One that reads replies turns streaming off, since it needs them whole.
+
 ### When a target fails
 
 The next target of a name is tried when one is rate limited, returns a server error or no usable
