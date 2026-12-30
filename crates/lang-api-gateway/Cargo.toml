@@ -1,6 +1,6 @@
 [package]
 name = "lang-api-gateway"
-description = "HTTP gateway that serves many LLM providers in OpenAI and Anthropic formats (early release)"
+description = "HTTP gateway that serves many LLM providers in OpenAI, Anthropic and Gemini formats (early release)"
 readme = "README.md"
 keywords = ["llm", "ai", "openai", "anthropic", "gateway"]
 categories = ["web-programming::http-server"]

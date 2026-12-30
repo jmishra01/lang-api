@@ -1,16 +1,16 @@
 # lang-api
 
-One API for many LLM providers, with a gateway and agents to follow. Written in Rust.
+One API for many LLM providers, with a gateway and an agent library. Written in Rust.
 
 **Status: early.** OpenAI (Responses and Chat Completions APIs), Anthropic (Messages API) and Gemini (Interactions API) work for text and tool calls, streamed or not.
 Everything else is in the [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
-This page describes the main branch (0.2, unreleased); 0.1.0 on crates.io has a different, OpenAI-only API.
+APIs may change between 0.x releases; see the [changelog](https://github.com/jmishra01/lang-api/blob/main/CHANGELOG.md).
 
 ## Library
 
 ```toml
 [dependencies]
-lang-api = { git = "https://github.com/jmishra01/lang-api" }
+lang-api = "0.2"
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -87,17 +87,19 @@ cargo test -p lang-api --test live openai -- --ignored
 `OpenAiChat` and `Anthropic` are also a `ServerProtocol`, which reads requests and writes replies in its format.
 
 Each provider is a `Protocol`: a pure translation between shared types and one wire format, with no HTTP in it.
-The client uses it in one direction. The [gateway](crates/lang-api-gateway/README.md) uses the same code
+The client uses it in one direction. The [gateway](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-gateway/README.md) uses the same code
 in the other, to accept requests in the OpenAI Chat Completions, Anthropic Messages and Gemini `generateContent` formats.
 
 | Crate | Role |
 |---|---|
 | `lang-api` | Types, protocols and client. Providers are cargo features |
 | `lang-api-cli` | The `lang-api` command |
+| `lang-api-gateway` | An HTTP server for clients of the OpenAI, Anthropic and Gemini formats |
+| `lang-api-agent` | Tool loop, sessions, subagents and MCP |
 
 ## Agents
 
-[`lang-api-agent`](crates/lang-api-agent/README.md) runs the tools a model calls until it answers,
+[`lang-api-agent`](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-agent/README.md) runs the tools a model calls until it answers,
 within limits on steps, tokens and cost.
 
 ## License
