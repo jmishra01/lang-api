@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use lang_api::protocol::OpenAiChat;
 use lang_api::{Client, Part, Request};
-use lang_api_agent::{Agent, McpServer};
+use lang_api_agent::{Agent, Decision, McpServer};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult, PaginatedRequestParams,
     ServerCapabilities, ServerConfig, Tool,
@@ -134,4 +134,65 @@ done
     assert_eq!(server.tools()[0].name, "hello");
     let missing = tokio::process::Command::new("no-such-program-here");
     assert!(McpServer::spawn(missing).await.is_err());
+}
+
+/// Serves an agent with an `add` tool, and one that needs approval, to a client in this process.
+async fn served(hooked: bool) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
+    let tool = |name: &str| lang_api::Tool {
+        name: name.into(),
+        description: "Says what it got".into(),
+        parameters: json!({ "type": "object" }),
+    };
+    let echo = async |arguments: serde_json::Value| Ok(arguments.to_string());
+    let mut agent = Agent::new(Client::new())
+        .tool(tool("echo"), echo)
+        .tool_with_approval(tool("guarded"), echo);
+    if hooked {
+        agent = agent.hook(async |call| match call.needs_approval {
+            true => Decision::Reject("not today".into()),
+            false => Decision::Change(json!({ "changed": true })),
+        });
+    }
+    let (here, there) = tokio::io::duplex(4096);
+    let (read, write) = tokio::io::split(there);
+    tokio::spawn(agent.serve_mcp_on(read, write));
+    ().serve(tokio::io::split(here)).await.unwrap()
+}
+
+/// The text of a call's result, and whether it is an error.
+async fn ask(client: &rmcp::service::RunningService<rmcp::RoleClient, ()>, name: &'static str) -> (String, bool) {
+    let arguments = json!({ "a": 1 }).as_object().unwrap().clone();
+    let params = CallToolRequestParams::new(name).with_arguments(arguments);
+    let result = client.call_tool(params).await.unwrap();
+    let text = result.content[0].as_text().unwrap().text.clone();
+    (text, result.is_error == Some(true))
+}
+
+#[tokio::test]
+async fn an_agents_tools_are_served() {
+    let client = served(false).await;
+
+    let names: Vec<_> = client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect();
+    assert_eq!(names, ["echo", "guarded"]);
+    assert_eq!(ask(&client, "echo").await, (r#"{"a":1}"#.to_owned(), false));
+    let (refused, is_error) = ask(&client, "guarded").await;
+    assert!(refused.contains("no one to approve it") && is_error);
+    assert!(client.call_tool(CallToolRequestParams::new("gone")).await.is_err());
+}
+
+#[tokio::test]
+async fn the_hook_applies_to_served_tools() {
+    let client = served(true).await;
+
+    assert_eq!(ask(&client, "echo").await, (r#"{"changed":true}"#.to_owned(), false));
+    assert_eq!(
+        ask(&client, "guarded").await,
+        ("the call was rejected: not today".to_owned(), true)
+    );
 }

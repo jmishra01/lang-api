@@ -83,8 +83,21 @@ servers' tools of the same name apart.
 
 Only tools are used, not resources or prompts, and only the tools the server had when it was
 connected. Text comes through; images and audio are named to the model but not passed on. A call
-that never returns holds the run, as any tool would. Servers over HTTP are not supported yet, nor
-is serving your own tools over MCP.
+that never returns holds the run, as any tool would.
+
+### Serving your tools
+
+`serve_mcp` offers an agent's tools to other programs that speak MCP, over the program's input and
+output, and `serve_mcp_on` over any stream. No model is asked, so the limits do not apply. The hook
+sees each call, and a tool added with `tool_with_approval` is refused without one. The output
+carries the protocol, so tools must print only to standard error.
+
+```rust,ignore
+Agent::new(Client::new()).tool(add, run_add).serve_mcp().await?;
+```
+
+[`examples/mcp_server.rs`](examples/mcp_server.rs) is a whole server. MCP over HTTP is not supported
+yet, in either direction.
 
 ## Tools
 
@@ -116,5 +129,5 @@ the hook changes arguments, the conversation still shows the model's.
 
 ## What is not here yet
 
-Streaming, serving tools over MCP and subagents. See the
+Streaming, MCP over HTTP and subagents. See the
 [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
