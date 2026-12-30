@@ -59,10 +59,28 @@ base_url = "http://localhost:11434/v1"  # key_env is optional with a base_url
 
 [models]
 fast = "openai:gpt-4o-mini"
+# Tried in order.
+safe = ["openai:gpt-4o-mini", "local:llama3.2"]
+# The weighted ones share the requests; the others are only used when those fail.
+spread = [{ model = "openai:gpt-4o-mini", weight = 3 }, { model = "openai:gpt-4o", weight = 1 }, "local:llama3.2"]
+
+[routing]
+cooldown_seconds = 30       # the default; 0 turns it off
 ```
 
 Only the providers in the file are used. A client can ask for `fast` or for any
 `provider:model`. A key written into the file is refused.
+
+### When a target fails
+
+The next target of a name is tried when one is rate limited, returns a server error or no usable
+reply, refuses the gateway's key or cannot be reached, and when it cannot express something in the
+request. Any other refusal goes back to the client at once. A failed target is then passed over for the cooldown, or
+longer if its provider asks, and only tried when nothing else is left.
+
+A target is tried once while another waits behind it; the last one gets the usual retries. A
+stream can move on only before its first piece has arrived. A request that timed out is not sent
+elsewhere, since the provider may still be working on it.
 
 The server speaks plain HTTP; put TLS in front of it
 before it crosses a network.
