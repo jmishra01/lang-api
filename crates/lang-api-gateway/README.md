@@ -28,6 +28,21 @@ calls, not the newer Interactions API. Streaming needs `?alt=sse`, and the key g
 | `LANG_API_GATEWAY_ADDRESS` | Where to listen; `127.0.0.1:4000` by default |
 | `LANG_API_GATEWAY_KEY` | Key that clients must send. Required to listen beyond this machine |
 
+## Container
+
+The `Image` workflow publishes `ghcr.io/jmishra01/lang-api-gateway` for each version tag; no
+version has been published yet. To build it yourself:
+
+```console
+docker build -t lang-api-gateway .
+docker run --rm -p 127.0.0.1:4000:4000 -e LANG_API_GATEWAY_KEY -e OPENAI_API_KEY lang-api-gateway
+```
+
+The `-e` options pass variables on from your shell. Inside a container the gateway listens to
+others, so it needs `LANG_API_GATEWAY_KEY`. For a config file, mount it and name it:
+`-v "$PWD/gateway.toml:/gateway.toml:ro" -e LANG_API_GATEWAY_CONFIG=/gateway.toml`. The image is
+for x86-64 as published.
+
 ## Config file
 
 Without one, the providers are those of `Client::from_env`. To choose them, and to give models
