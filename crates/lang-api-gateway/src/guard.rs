@@ -89,7 +89,7 @@ fn is_opaque(name: &str, file: bool) -> bool {
 
 /// The text with its secrets replaced, and how many there were, if there were any.
 fn redact(text: &str) -> Option<(String, usize)> {
-    if text.starts_with("data:") && text.contains(";base64,") {
+    if is_data_url(text) {
         return None;
     }
     let (text_without_keys, mut found) = redact_private_keys(text);
@@ -114,6 +114,20 @@ fn redact(text: &str) -> Option<(String, usize)> {
         rest = &rest[end..];
     }
     (found > 0).then_some((clean, found))
+}
+
+/// Whether the whole text is encoded bytes, as a data URL. Text that only begins like one is
+/// read like any other.
+fn is_data_url(text: &str) -> bool {
+    let Some((kind, data)) = text.strip_prefix("data:").and_then(|rest| rest.split_once(";base64,")) else {
+        return false;
+    };
+    let in_kind = |c: char| c.is_ascii_alphanumeric() || "/+.-_=;".contains(c);
+    kind.contains('/')
+        && kind.chars().all(in_kind)
+        && data
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
 }
 
 /// The forms of API key that can be told by how they begin.

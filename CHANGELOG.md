@@ -12,6 +12,15 @@ Changes that let the libraries grow without breaking users again.
 - `Error::Http` holds `HttpError` instead of `reqwest::Error`, and `Error` no longer converts from `reqwest::Error`.
 - `Client::list_models` is renamed to `list_models_raw`.
 - `lang_api::debug::to_curl` is removed.
+- A gateway without keys refuses requests whose `Host` is not `localhost` or a loopback address.
+
+### Security (gateway)
+
+- A request's key is checked before its body is read, and the bodies held at once are limited.
+- Bodies and headers have a time limit.
+- A web page can no longer reach a gateway without keys through DNS rebinding.
+- A model name with control characters is refused, so it cannot forge a log line.
+- With `redact_secrets`, text that only begins like a data URL is redacted as other text is.
 
 ### Added
 

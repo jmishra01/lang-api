@@ -207,6 +207,16 @@ trace. A reply from the cache is not a model call and has no span. Spans are sen
 the last few seconds' are lost when the gateway is stopped. The published image is built without
 this feature.
 
+### Limits on requests
+
+- A request's key is checked before its body is read.
+- A body may be 32 MB, and 256 MB of bodies are held at once. A request that does not fit gets
+  status 503.
+- A body has 2 minutes to arrive, and the headers of a request 30 seconds.
+- Without gateway keys, a request whose `Host` is not `localhost` or a loopback address gets status
+  403, so that a web page cannot reach the gateway through DNS rebinding. Behind a proxy on the
+  same machine, set a key, or have the proxy send `Host: localhost`.
+
 ### When a target fails
 
 The next target of a name is tried when one is rate limited, returns a server error or no usable
