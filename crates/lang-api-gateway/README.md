@@ -191,6 +191,22 @@ A request with a wrong key, or over a rate limit or budget, is counted without `
 A stream that fails partway counts as status 200 and as a provider failure. Counts start again
 with the gateway.
 
+### Traces
+
+Built with the `otel` feature, the gateway sends a span for each model call over OTLP/HTTP:
+
+```console
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 cargo run -p lang-api-gateway --features otel
+```
+
+The standard `OTEL_*` variables apply, and tracing is off unless an endpoint is set. Spans follow
+OpenTelemetry's GenAI conventions, which are still changing: the provider, the model asked for and
+the one that answered, token counts, the finish reason and the status of a failure. Prompts,
+replies and error messages are left out. A `traceparent` header puts the span in the caller's
+trace. A reply from the cache is not a model call and has no span. Spans are sent in batches, so
+the last few seconds' are lost when the gateway is stopped. The published image is built without
+this feature.
+
 ### When a target fails
 
 The next target of a name is tried when one is rate limited, returns a server error or no usable
