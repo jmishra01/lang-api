@@ -17,7 +17,7 @@
 //!
 //! let request = Request::new("anthropic:claude-opus-5-6").user("Do I need an umbrella in Pune?");
 //! let run = agent.run(request).await?;
-//! println!("{:?}: {}", run.stop, run.response.text());
+//! println!("{:?}: {}", run.stop, run.text());
 //! # Ok(())
 //! # }
 //! ```
@@ -27,6 +27,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use lang_api::{Client, FinishReason, Message, Part, Request, Response, Role, Tool, Usage};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// What a tool gives back: text for the model, whether it worked or not.
@@ -94,30 +95,43 @@ pub enum Stop {
     CostLimit,
 }
 
-/// A run that ended.
-#[derive(Debug)]
-pub struct Outcome {
-    pub stop: Stop,
-    /// The last reply.
-    pub response: Response,
-    /// The whole conversation, the request's messages included. Every tool call in it has a
-    /// result, so it can be sent again to go on.
+/// A conversation and what it has used, which can be saved, as JSON for example, and gone on
+/// with by [`Agent::resume`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Session {
+    /// Every tool call in it has a result.
     pub messages: Vec<Message>,
     /// The total of all steps.
     pub usage: Usage,
-    /// Dollars, if a price was set.
-    pub cost: Option<f64>,
     /// How many times the model was asked.
     pub steps: u32,
 }
 
+/// A run that ended.
+#[derive(Debug)]
+pub struct Outcome {
+    pub stop: Stop,
+    /// The last reply. There is none when a session had already reached a limit.
+    pub response: Option<Response>,
+    /// Everything so far, earlier runs of the session included.
+    pub session: Session,
+    /// Dollars of the whole session, if a price was set.
+    pub cost: Option<f64>,
+}
+
+impl Outcome {
+    /// The text of the last reply.
+    pub fn text(&self) -> String {
+        self.response.as_ref().map(Response::text).unwrap_or_default()
+    }
+}
+
 /// A call to the model that failed, with what had happened until then. Tools that already ran
-/// are in `messages`.
+/// are in the session.
 #[derive(Debug)]
 pub struct Error {
     pub source: lang_api::Error,
-    pub messages: Vec<Message>,
-    pub usage: Usage,
+    pub session: Session,
 }
 
 impl fmt::Display for Error {
@@ -231,27 +245,46 @@ impl Agent {
     /// # Errors
     ///
     /// A call to the model failed. A tool that fails is not an error here: the model is told.
-    pub async fn run(&self, mut request: Request) -> Result<Outcome, Box<Error>> {
+    pub async fn run(&self, request: Request) -> Result<Outcome, Box<Error>> {
+        self.resume(Session::default(), request).await
+    }
+
+    /// Goes on with a session. The request's messages follow the session's, and its other fields,
+    /// such as the model and the system prompt, are used as given: a session does not keep them.
+    ///
+    /// The limits count the whole session, so one that has reached a limit is returned without
+    /// asking the model; raise the limit to go on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Agent::run`].
+    pub async fn resume(&self, mut session: Session, mut request: Request) -> Result<Outcome, Box<Error>> {
         request.tools.extend(self.tools.iter().map(|entry| entry.tool.clone()));
-        let mut usage = Usage::default();
-        let mut steps = 0;
+        session.messages.append(&mut request.messages);
+        request.messages = std::mem::take(&mut session.messages);
+        let cost = |usage| self.price.map(|price| price.of(usage));
+        if let Some(stop) = self.limit(&session) {
+            let cost = cost(session.usage);
+            session.messages = request.messages;
+            return Ok(Outcome {
+                stop,
+                response: None,
+                session,
+                cost,
+            });
+        }
         loop {
             let response = match self.client.send(&request).await {
                 Ok(response) => response,
                 Err(source) => {
-                    let messages = request.messages;
-                    return Err(Box::new(Error {
-                        source,
-                        messages,
-                        usage,
-                    }));
+                    session.messages = request.messages;
+                    return Err(Box::new(Error { source, session }));
                 }
             };
-            steps += 1;
-            usage.input_tokens += response.usage.input_tokens;
-            usage.output_tokens += response.usage.output_tokens;
-            usage.cached_input_tokens += response.usage.cached_input_tokens;
-            let cost = self.price.map(|price| price.of(usage));
+            session.steps += 1;
+            session.usage.input_tokens += response.usage.input_tokens;
+            session.usage.output_tokens += response.usage.output_tokens;
+            session.usage.cached_input_tokens += response.usage.cached_input_tokens;
             request.messages.push(response.message.clone());
 
             let calls: Vec<(&str, &str, &str)> = response
@@ -267,17 +300,8 @@ impl Agent {
             let unfinished = matches!(response.finish, FinishReason::Length | FinishReason::Refusal);
             let stop = if calls.is_empty() || unfinished {
                 Some(Stop::Answered(response.finish.clone()))
-            } else if steps >= self.max_steps {
-                Some(Stop::StepLimit)
-            } else if self
-                .max_tokens
-                .is_some_and(|limit| usage.input_tokens.saturating_add(usage.output_tokens) >= limit)
-            {
-                Some(Stop::TokenLimit)
-            } else if self.max_cost.zip(cost).is_some_and(|(limit, cost)| cost >= limit) {
-                Some(Stop::CostLimit)
             } else {
-                None
+                self.limit(&session)
             };
 
             let mut results = Vec::with_capacity(calls.len());
@@ -299,15 +323,31 @@ impl Agent {
                 request.messages.push(Message::new(Role::User, results));
             }
             if let Some(stop) = stop {
+                let cost = cost(session.usage);
+                session.messages = request.messages;
                 return Ok(Outcome {
                     stop,
-                    response,
-                    messages: request.messages,
-                    usage,
+                    response: Some(response),
+                    session,
                     cost,
-                    steps,
                 });
             }
+        }
+    }
+
+    /// The limit the session has reached, if it has reached one.
+    fn limit(&self, session: &Session) -> Option<Stop> {
+        let usage = session.usage;
+        let tokens = usage.input_tokens.saturating_add(usage.output_tokens);
+        let cost = self.price.map(|price| price.of(usage));
+        if session.steps >= self.max_steps.max(1) {
+            Some(Stop::StepLimit)
+        } else if self.max_tokens.is_some_and(|limit| tokens >= limit) {
+            Some(Stop::TokenLimit)
+        } else if self.max_cost.zip(cost).is_some_and(|(limit, cost)| cost >= limit) {
+            Some(Stop::CostLimit)
+        } else {
+            None
         }
     }
 

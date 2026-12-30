@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
@@ -128,18 +129,22 @@ pub enum Cache {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Role {
     User,
     Assistant,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Message {
     pub role: Role,
     pub content: Vec<Part>,
     /// The provider's own form of an assistant turn. When present and the next request uses the
     /// same protocol, it is sent back unchanged instead of `content`, so reasoning blocks and other
     /// provider-only items survive. Set it to `None` if you edit `content`.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
     pub replay: Option<Replay>,
 }
 
@@ -172,13 +177,16 @@ impl Message {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Replay {
     /// [`Protocol::name`](crate::protocol::Protocol::name) of the protocol that produced the items.
-    pub protocol: &'static str,
+    pub protocol: Cow<'static, str>,
     pub items: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Part {
     Text(String),
     ToolCall {
@@ -206,11 +214,15 @@ pub enum Part {
 
 /// Where the content of a [`Part::Image`] or [`Part::File`] comes from.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Source {
     /// The content itself. It is sent with the request, again on every turn.
     Bytes {
         /// For example `image/png` or `application/pdf`.
         media_type: String,
+        /// Serialized as base64.
+        #[cfg_attr(feature = "serde", serde(with = "base64_bytes"))]
         data: Vec<u8>,
     },
     /// An address the provider fetches.
@@ -303,6 +315,7 @@ pub enum FinishReason {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Usage {
     /// All input tokens, cached ones included.
     pub input_tokens: u64,
@@ -319,4 +332,20 @@ pub struct RateLimit {
     pub tokens_remaining: Option<u64>,
     /// How long the provider asked callers to wait before trying again.
     pub retry_after: Option<Duration>,
+}
+
+#[cfg(feature = "serde")]
+mod base64_bytes {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub(super) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        STANDARD.decode(text).map_err(D::Error::custom)
+    }
 }

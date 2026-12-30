@@ -184,7 +184,7 @@ impl Protocol for Gemini {
                 role: Role::Assistant,
                 content,
                 replay: whole.then_some(Replay {
-                    protocol: NAME,
+                    protocol: NAME.into(),
                     items: steps,
                 }),
             },

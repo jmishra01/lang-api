@@ -143,7 +143,7 @@ impl Protocol for OpenAi {
                 role: Role::Assistant,
                 content,
                 replay: Some(Replay {
-                    protocol: NAME,
+                    protocol: NAME.into(),
                     items: output.clone(),
                 }),
             },

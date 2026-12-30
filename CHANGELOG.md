@@ -31,6 +31,8 @@
 - OpenTelemetry GenAI traces from the gateway, with the `otel` build feature.
 - New crate `lang-api-agent`: a tool loop with step, token and cost limits, and a hook
   that can change or reject a call before it runs.
+- A `serde` feature that saves messages and usage, and agent sessions that can be resumed.
+  `Replay::protocol` is now a `Cow<'static, str>`.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.

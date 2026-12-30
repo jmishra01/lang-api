@@ -11,7 +11,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-lang-api.workspace = true
+lang-api = { workspace = true, features = ["serde"] }
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

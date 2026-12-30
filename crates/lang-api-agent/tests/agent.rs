@@ -5,7 +5,7 @@ mod server;
 
 use lang_api::protocol::OpenAiChat;
 use lang_api::{Client, FinishReason, Part, Request, Tool};
-use lang_api_agent::{Agent, Decision, Price, Stop};
+use lang_api_agent::{Agent, Decision, Price, Session, Stop};
 use serde_json::json;
 use server::serve_each;
 use std::sync::{Arc, Mutex};
@@ -52,9 +52,12 @@ async fn tools_run_and_their_errors_go_back_to_the_model() {
     let run = agent(&url).run(Request::new("local:m").user("2 + 3?")).await.unwrap();
 
     assert_eq!(run.stop, Stop::Answered(FinishReason::Stop));
-    assert_eq!((run.response.text().as_str(), run.steps), ("five", 2));
-    assert_eq!((run.usage.input_tokens, run.usage.output_tokens), (30, 6));
-    let results = results(&run.messages);
+    assert_eq!((run.text().as_str(), run.session.steps), ("five", 2));
+    assert_eq!(
+        (run.session.usage.input_tokens, run.session.usage.output_tokens),
+        (30, 6)
+    );
+    let results = results(&run.session.messages);
     assert_eq!(results[0], ("5", false));
     assert_eq!(results[1], ("Error: there is no tool \"gone\"", true));
     assert!(results[2].0.contains("not JSON") && results[2].1, "{results:?}");
@@ -79,9 +82,9 @@ async fn each_limit_stops_the_run_without_running_more_tools() {
 
         let run = agent.run(Request::new("local:m").user("2 + 3?")).await.unwrap();
 
-        assert_eq!((run.stop, run.steps), (stop, 1));
+        assert_eq!((run.stop, run.session.steps), (stop, 1));
         // Every call still has a result, so the conversation can go on.
-        let results = results(&run.messages);
+        let results = results(&run.session.messages);
         assert_eq!(results.len(), 3);
         assert!(
             results
@@ -103,8 +106,8 @@ async fn a_failed_call_keeps_what_had_happened() {
         .unwrap_err();
 
     assert!(matches!(error.source, lang_api::Error::Api { status: 500, .. }));
-    assert_eq!(results(&error.messages)[0], ("5", false));
-    assert_eq!(error.usage.input_tokens, 10);
+    assert_eq!(results(&error.session.messages)[0], ("5", false));
+    assert_eq!(error.session.usage.input_tokens, 10);
     requests.join().unwrap();
 }
 
@@ -151,12 +154,42 @@ async fn a_tool_that_needs_approval_runs_only_with_it() {
             let run = agent.run(Request::new("local:m").user("2 + 3?")).await.unwrap();
             // Not asked about the missing tool or the broken arguments.
             assert_eq!(*seen.lock().unwrap(), [("1".to_owned(), "add".to_owned(), true)]);
-            assert_eq!(results(&run.messages)[0].0, result);
+            assert_eq!(results(&run.session.messages)[0].0, result);
         } else {
             let run = agent.run(Request::new("local:m").user("2 + 3?")).await.unwrap();
-            assert_eq!(results(&run.messages)[0], (result, true));
+            assert_eq!(results(&run.session.messages)[0], (result, true));
         }
         assert_eq!(*ran.lock().unwrap(), runs, "{result}");
         requests.join().unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_saved_session_goes_on_where_it_stopped() {
+    let (url, requests) = serve_each(vec![("200 OK", "", CALLS), ("200 OK", "", ANSWER)]);
+    let first = agent(&url)
+        .max_steps(1)
+        .run(Request::new("local:m").user("2 + 3?"))
+        .await
+        .unwrap();
+    let saved = serde_json::to_string(&first.session).unwrap();
+    let load = || serde_json::from_str::<Session>(&saved).unwrap();
+
+    // At its limit it is returned as it was, without asking the model.
+    let held = agent(&url)
+        .max_steps(1)
+        .resume(load(), Request::new("local:m"))
+        .await
+        .unwrap();
+    let on = agent(&url)
+        .resume(load(), Request::new("local:m").user("try again"))
+        .await
+        .unwrap();
+
+    assert_eq!((held.stop, held.response), (Stop::StepLimit, None));
+    assert_eq!(held.session.messages, first.session.messages);
+    assert_eq!((on.text().as_str(), on.session.steps), ("five", 2));
+    assert_eq!((on.session.usage.input_tokens, on.session.messages.len()), (30, 5));
+    let requests = requests.join().unwrap();
+    assert!(requests[1].contains("2 + 3?") && requests[1].contains("try again"));
 }
