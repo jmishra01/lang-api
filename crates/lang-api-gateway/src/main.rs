@@ -37,6 +37,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     setup.spend.restore()?;
 
+    // Kept for as long as the server runs, which sends spans from a thread of its own.
+    let _traces = traces()?;
+
     let listener = TcpListener::bind(&address).await?;
     let address = listener.local_addr()?;
     if setup.access.is_open() && !address.ip().is_loopback() {
@@ -49,3 +52,39 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(listener, lang_api_gateway::router(setup)).await?;
     Ok(())
 }
+
+/// Sends spans over OTLP when the standard variables say where to.
+fn traces() -> Result<Option<Traces>, Box<dyn std::error::Error>> {
+    let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    if !set("OTEL_EXPORTER_OTLP_ENDPOINT") && !set("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") {
+        return Ok(None);
+    }
+    #[cfg(feature = "otel")]
+    {
+        use opentelemetry_sdk::Resource;
+        use opentelemetry_sdk::trace::SdkTracerProvider;
+
+        let exporter = opentelemetry_otlp::SpanExporter::builder().with_http().build()?;
+        let mut resource = Resource::builder();
+        if !set("OTEL_SERVICE_NAME") {
+            resource = resource.with_service_name("lang-api-gateway");
+        }
+        let provider = SdkTracerProvider::builder()
+            .with_batch_exporter(exporter)
+            .with_resource(resource.build())
+            .build();
+        opentelemetry::global::set_tracer_provider(provider.clone());
+        eprintln!("sending traces over OTLP");
+        Ok(Some(provider))
+    }
+    #[cfg(not(feature = "otel"))]
+    {
+        eprintln!("no traces are sent: this gateway was built without the otel feature");
+        Ok(None)
+    }
+}
+
+#[cfg(feature = "otel")]
+type Traces = opentelemetry_sdk::trace::SdkTracerProvider;
+#[cfg(not(feature = "otel"))]
+type Traces = ();

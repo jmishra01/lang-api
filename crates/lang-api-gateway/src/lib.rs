@@ -8,6 +8,7 @@ pub mod guard;
 pub mod metrics;
 pub mod routing;
 pub mod spend;
+mod trace;
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::stream;
 use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAiChat, ServerProtocol, StreamEncoder};
-use lang_api::{Client, Error, Event, EventStream, Request, Usage};
+use lang_api::{Client, Error, Event, EventStream, Request};
 use serde_json::{Value, json};
 
 use crate::access::{Access, Refusal, Who};
@@ -32,6 +33,7 @@ use crate::guard::Guardrail;
 use crate::metrics::{Metrics, Timer};
 use crate::routing::Routing;
 use crate::spend::{Period, Spend};
+use crate::trace::Call;
 
 /// Room for the images and files a request can carry.
 const BODY_LIMIT: usize = 32 * 1024 * 1024;
@@ -448,7 +450,10 @@ async fn serve(
 
     // Built first: until the provider names its model, a stream repeats the one asked for.
     let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
-    let (answer, model) = attempt(&gateway, &who, codec.as_ref(), &incoming).await?;
+    let mut call = Call::start(&headers, &incoming.request, incoming.stream);
+    let (answer, model) = attempt(&gateway, &who, codec.as_ref(), &incoming, &mut call)
+        .await
+        .inspect_err(|failure| call.failed(failure.status.as_str()))?;
     timer.stream = incoming.stream;
     timer.model = Some(model.clone());
     let meter = Meter {
@@ -456,6 +461,7 @@ async fn serve(
         spend: gateway.spend.clone(),
         who: who.clone(),
         model,
+        call,
     };
     match (answer, encoder) {
         (Answer::Stream(first, events), Some(encoder)) => {
@@ -470,7 +476,7 @@ async fn serve(
             Ok(reply_stream(format, first, events, encoder))
         }
         (Answer::Whole(mut reply), None) => {
-            meter.record(reply.usage);
+            meter.record(&reply);
             for guardrail in &gateway.guardrails {
                 guardrail
                     .after(&who, &mut reply)
@@ -504,10 +510,14 @@ struct Meter {
     spend: Arc<Spend>,
     who: Who,
     model: String,
+    /// Its span, which ends with the meter.
+    call: Call,
 }
 
 impl Meter {
-    fn record(self, usage: Usage) {
+    fn record(mut self, reply: &lang_api::Response) {
+        self.call.replied(reply);
+        let usage = reply.usage;
         let cost = self.spend.record(&self.who, &self.model, usage, SystemTime::now());
         self.metrics.usage(&self.who, &self.model, usage, cost);
     }
@@ -526,7 +536,7 @@ impl Metered {
         if let Event::Done(reply) = event
             && let Some(meter) = self.meter.take()
         {
-            meter.record(reply.usage);
+            meter.record(reply);
         }
     }
 
@@ -538,8 +548,9 @@ impl Metered {
         match &next {
             Ok(Some(event)) => self.observe(event),
             Err(error) => {
-                if let Some(meter) = &self.meter {
+                if let Some(meter) = &mut self.meter {
                     count_failure(&meter.metrics, &meter.model, error);
+                    meter.call.failed(&kind(error));
                 }
             }
             Ok(None) => {}
@@ -563,7 +574,7 @@ impl Drop for Metered {
             tokio::spawn(async move {
                 while let Ok(Some(event)) = events.next().await {
                     if let Event::Done(reply) = event {
-                        meter.record(reply.usage);
+                        meter.record(&reply);
                         break;
                     }
                 }
@@ -585,6 +596,7 @@ async fn attempt(
     who: &Who,
     codec: &dyn ServerProtocol,
     incoming: &Incoming,
+    call: &mut Call,
 ) -> Result<(Answer, String), Failure> {
     let plan = gateway.routing.plan(&incoming.request.model);
     let (mut failed, mut refused) = (None, None);
@@ -604,6 +616,9 @@ async fn attempt(
                 continue;
             }
         };
+        if let Ok(format) = gateway.client.protocol_of(model) {
+            call.sent_to(model, format);
+        }
         let client = if last { &gateway.client } else { &gateway.once };
         let answer = if incoming.stream {
             open(client, &request, !last).await
@@ -650,10 +665,16 @@ async fn open(client: &Client, request: &Request, wait: bool) -> Result<Answer, 
 fn count_failure(metrics: &Metrics, model: &str, error: &Error) {
     // The provider's name, which the config sets: the model's could be anything a client sends.
     let provider = model.split_once(':').map_or(model, |(provider, _)| provider);
+    if matches!(error, Error::Api { .. } | Error::Http(_) | Error::Decode(_)) {
+        metrics.failure(provider, &kind(error));
+    }
+}
+
+/// A provider's status, or `transport` when there was no usable reply.
+fn kind(error: &Error) -> String {
     match error {
-        Error::Api { status, .. } => metrics.failure(provider, &status.to_string()),
-        Error::Http(_) | Error::Decode(_) => metrics.failure(provider, "transport"),
-        _ => {}
+        Error::Api { status, .. } => status.to_string(),
+        _ => "transport".to_owned(),
     }
 }
 
