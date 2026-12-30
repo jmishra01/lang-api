@@ -1,14 +1,16 @@
-//! The file that names the gateway's providers, models and callers. Keys stay in the environment.
+//! The file that names the gateway's providers, models, callers and budgets. Keys stay in the environment.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use lang_api::Client;
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat};
 use serde::Deserialize;
 
-use crate::access::{Access, Caller};
+use crate::access::{Access, Caller, Owner};
 use crate::routing::{COOLDOWN, Routing, Target};
+use crate::spend::{Budget, Period, Price, Spend};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +24,32 @@ struct File {
     keys: BTreeMap<String, Key>,
     #[serde(default)]
     teams: BTreeMap<String, Team>,
+    #[serde(default)]
+    prices: BTreeMap<String, Cost>,
+    spend: Option<Store>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Store {
+    /// Where what was spent is kept.
+    file: PathBuf,
+}
+
+/// Dollars per million tokens.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cost {
+    input: f64,
+    output: f64,
+    cached_input: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Limit {
+    usd: f64,
+    per: Period,
 }
 
 #[derive(Deserialize)]
@@ -31,12 +59,14 @@ struct Key {
     key_env: String,
     team: Option<String>,
     requests_per_minute: Option<u32>,
+    budget: Option<Limit>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Team {
     requests_per_minute: Option<u32>,
+    budget: Option<Limit>,
 }
 
 #[derive(Deserialize, Default)]
@@ -88,12 +118,12 @@ enum Api {
     Gemini,
 }
 
-/// The providers, model names and gateway keys that a TOML file sets. `env` reads an environment variable.
+/// The providers, model names, gateway keys and budgets that a TOML file sets. `env` reads an environment variable.
 ///
 /// # Errors
 ///
 /// A message saying what is wrong with the file, or which variable it names is not set.
-pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client, Routing, Access), String> {
+pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client, Routing, Access, Spend), String> {
     // The message alone: the full error quotes the line, which may hold a key put there by mistake.
     let file: File = toml::from_str(text).map_err(|error| {
         let line = error
@@ -149,8 +179,58 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client,
         models.insert(name, targets);
     }
     let cooldown = file.routing.cooldown_seconds.map_or(COOLDOWN, Duration::from_secs);
+    let spend = spend(&client, file.prices, &file.keys, &file.teams, file.spend)?;
     let access = access(file.keys, file.teams, env)?;
-    Ok((client, Routing::new(models, cooldown), access))
+    Ok((client, Routing::new(models, cooldown), access, spend))
+}
+
+fn spend(
+    client: &Client,
+    costs: BTreeMap<String, Cost>,
+    keys: &BTreeMap<String, Key>,
+    teams: &BTreeMap<String, Team>,
+    store: Option<Store>,
+) -> Result<Spend, String> {
+    let mut prices = HashMap::new();
+    for (model, cost) in costs {
+        client
+            .protocol_of(&model)
+            .map_err(|error| format!("price of {model:?}: {error}"))?;
+        let each = [cost.input, cost.output, cost.cached_input.unwrap_or(0.0)];
+        if !each.iter().all(|price| price.is_finite() && *price >= 0.0) {
+            return Err(format!("price of {model:?}: a price must not be below 0"));
+        }
+        let price = Price {
+            input: cost.input,
+            output: cost.output,
+            cached_input: cost.cached_input,
+        };
+        prices.insert(model, price);
+    }
+    let keys = keys
+        .iter()
+        .filter_map(|(name, key)| Some((Owner::Key(name.clone()), key.budget.as_ref()?)));
+    let teams = teams
+        .iter()
+        .filter_map(|(name, team)| Some((Owner::Team(name.clone()), team.budget.as_ref()?)));
+    let mut budgets = HashMap::new();
+    for (owner, limit) in keys.chain(teams) {
+        if !limit.usd.is_finite() || limit.usd <= 0.0 {
+            return Err(format!("{owner:?}: a budget must be above 0"));
+        }
+        // A budget that a restart gives back is not one.
+        if store.is_none() {
+            return Err(format!(
+                "{owner:?}: a budget needs [spend] file, to remember what was spent"
+            ));
+        }
+        let budget = Budget {
+            usd: limit.usd,
+            per: limit.per,
+        };
+        budgets.insert(owner, budget);
+    }
+    Ok(Spend::new(prices, budgets, store.map(|store| store.file)))
 }
 
 fn access(

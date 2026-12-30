@@ -5,8 +5,9 @@ mod server;
 
 use lang_api::Client;
 use lang_api::protocol::{Anthropic, OpenAiChat};
-use lang_api_gateway::access::{Access, Caller};
+use lang_api_gateway::access::{Access, Caller, Owner};
 use lang_api_gateway::routing::{Routing, Target};
+use lang_api_gateway::spend::{Budget, Period, Price, Spend};
 use reqwest::Response;
 use serde_json::{Value, json};
 use server::serve_each;
@@ -36,6 +37,7 @@ async fn gateway(provider: &str, key: Option<&str>) -> String {
             access.allow("test", key);
             access
         }),
+        Spend::default(),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -364,7 +366,8 @@ async fn a_key_over_its_limit_is_told_to_wait() {
         team: None,
         requests_per_minute: Some(1),
     };
-    let router = lang_api_gateway::router(client, Routing::default(), Access::new(vec![caller], [].into()));
+    let access = Access::new(vec![caller], [].into());
+    let router = lang_api_gateway::router(client, Routing::default(), access, Spend::default());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -386,4 +389,129 @@ async fn a_key_over_its_limit_is_told_to_wait() {
     assert_eq!(json_of(second).await["error"]["type"], "rate_limit_error");
     // The one turned away never reached the provider.
     assert_eq!(requests.join().unwrap().len(), 1);
+}
+
+/// A gateway whose key `k` may spend `usd` a day, at a dollar a token out.
+async fn budgeted(provider: &str, usd: f64) -> String {
+    let client = Client::new().provider_at("chat", OpenAiChat::default(), "secret", provider);
+    let mut access = Access::default();
+    access.allow("ci", "k");
+    let price = Price {
+        input: 0.0,
+        output: 1e6,
+        cached_input: None,
+    };
+    let budget = Budget { usd, per: Period::Day };
+    let spend = Spend::new(
+        [("chat:m".to_owned(), price)].into(),
+        [(Owner::Key("ci".into()), budget)].into(),
+        None,
+    );
+    let router = lang_api_gateway::router(client, Routing::default(), access, spend);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+async fn keyed(url: &str, body: &Value) -> Response {
+    reqwest::Client::new()
+        .post(url)
+        .bearer_auth("k")
+        .json(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_key_that_has_spent_its_budget_is_refused() {
+    // Each reply costs a dollar, the streamed one none, as it reports no usage.
+    let (provider, requests) = serve_each(vec![
+        ("200 OK", "", CHAT_STREAM),
+        ("200 OK", "", CHAT_REPLY),
+        ("200 OK", "", CHAT_REPLY),
+    ]);
+    let url = budgeted(&provider, 2.0).await;
+    let mut body = ask("chat:m");
+    body["stream"] = json!(true);
+
+    keyed(&url, &body).await.text().await.unwrap();
+    assert_eq!(keyed(&url, &ask("chat:m")).await.status(), 200);
+    assert_eq!(keyed(&url, &ask("chat:m")).await.status(), 200);
+    let over = keyed(&url, &ask("chat:m")).await;
+
+    assert_eq!(over.status(), 403);
+    assert_eq!(json_of(over).await["error"]["message"], "the budget for today is spent");
+    assert_eq!(requests.join().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn streamed_usage_counts_against_the_budget() {
+    const STREAM: &str = concat!(
+        "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (provider, requests) = serve_each(vec![("200 OK", "", STREAM)]);
+    let url = budgeted(&provider, 1.0).await;
+    let mut body = ask("chat:m");
+    body["stream"] = json!(true);
+
+    keyed(&url, &body).await.text().await.unwrap();
+
+    assert_eq!(keyed(&url, &ask("chat:m")).await.status(), 403);
+    requests.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_budgeted_key_needs_a_price() {
+    let url = budgeted("http://127.0.0.1:9", 1.0).await;
+
+    let reply = keyed(&url, &ask("chat:other")).await;
+
+    assert_eq!(reply.status(), 400);
+    assert!(
+        json_of(reply).await["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no price")
+    );
+}
+
+#[tokio::test]
+async fn a_client_that_goes_away_still_pays_for_its_stream() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", provider.local_addr().unwrap());
+    let (gone, wait) = tokio::sync::oneshot::channel::<()>();
+    let provider = tokio::spawn(async move {
+        let (mut socket, _) = provider.accept().await.unwrap();
+        let _ = socket.read(&mut [0; 4096]).await.unwrap();
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        let text = "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
+        socket.write_all(format!("{head}{text}").as_bytes()).await.unwrap();
+        // The usage is sent only once the client has gone.
+        wait.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let rest = concat!(
+            "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        socket.write_all(rest.as_bytes()).await.unwrap();
+    });
+    let url = budgeted(&address, 1.0).await;
+    let mut body = ask("chat:m");
+    body["stream"] = json!(true);
+
+    let mut reply = keyed(&url, &body).await;
+    assert!(reply.chunk().await.unwrap().is_some());
+    drop(reply);
+    gone.send(()).unwrap();
+    provider.await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert_eq!(keyed(&url, &ask("chat:m")).await.status(), 403);
 }

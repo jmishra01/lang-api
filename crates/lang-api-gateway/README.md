@@ -91,6 +91,42 @@ once and then refills evenly over a minute. Every request with a valid key count
 that then fails. The counts are kept in memory, so they start again when the gateway does, and
 each instance keeps its own.
 
+### Prices and budgets
+
+Set what models cost to have each request's cost counted and logged, and to give keys and teams
+budgets. No prices are built in.
+
+```toml
+[prices."openai:gpt-4o-mini"]   # the provider:model a request goes to, not a shorter name
+input = 0.15                    # dollars per million tokens
+output = 0.60
+cached_input = 0.075            # optional; the input price otherwise
+
+[spend]
+file = "spend.json"             # required for budgets
+
+[keys.ci]
+key_env = "CI_GATEWAY_KEY"
+budget = { usd = 5, per = "day" }      # or "month"
+
+[teams.research]
+budget = { usd = 100, per = "month" }  # shared by the team's keys
+```
+
+Days and months are those of UTC. A caller whose budget is used up gets status 403. A caller with
+a budget can only use models that have a price.
+
+A budget is not an exact ceiling:
+
+- A cost is known when a reply ends, so requests already running can go over it.
+- A request that fails partway, or whose provider reports no usage, is not counted.
+- Tokens written to Anthropic's cache are counted at the input price, which is less than
+  Anthropic charges for them.
+
+For a caller with a budget, a reply is read to its end even if the client goes away, so that it is
+counted. The file is for one gateway: instances do not share it. In a container, keep it on a
+volume that the container's user can write to.
+
 ### When a target fails
 
 The next target of a name is tried when one is rate limited, returns a server error or no usable

@@ -4,10 +4,11 @@
 pub mod access;
 pub mod config;
 pub mod routing;
+pub mod spend;
 
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -19,11 +20,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use futures_util::stream;
 use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAiChat, ServerProtocol, StreamEncoder};
-use lang_api::{Client, Error, Event, EventStream, Request};
+use lang_api::{Client, Error, Event, EventStream, Request, Usage};
 use serde_json::{Value, json};
 
-use crate::access::{Access, Refusal};
+use crate::access::{Access, Refusal, Who};
 use crate::routing::Routing;
+use crate::spend::{Period, Spend};
 
 /// Room for the images and files a request can carry.
 const BODY_LIMIT: usize = 32 * 1024 * 1024;
@@ -160,17 +162,20 @@ struct Gateway {
     once: Client,
     routing: Routing,
     access: Access,
+    spend: Arc<Spend>,
 }
 
 impl Gateway {
-    /// Checks the request's key, as any of the formats sends one, and counts the request.
-    fn admit(&self, headers: &HeaderMap) -> Result<(), Failure> {
+    /// Checks the request's key, as any of the formats sends one, counts the request and looks
+    /// at the caller's budgets.
+    fn admit(&self, headers: &HeaderMap) -> Result<Who, Failure> {
         let value = |name| headers.get(name).and_then(|value: &HeaderValue| value.to_str().ok());
         let bearer = value(header::AUTHORIZATION.as_str()).and_then(|value| value.strip_prefix("Bearer "));
         let given = bearer
             .or_else(|| value("x-api-key"))
             .or_else(|| value("x-goog-api-key"));
-        self.access
+        let who = self
+            .access
             .admit(given, Instant::now())
             .map_err(|refusal| match refusal {
                 Refusal::Unknown => Failure::new(StatusCode::UNAUTHORIZED, "missing or wrong API key"),
@@ -179,7 +184,18 @@ impl Gateway {
                     retry_after: Some(wait.as_secs() + u64::from(wait.subsec_nanos() > 0)),
                     ..Failure::new(StatusCode::TOO_MANY_REQUESTS, "too many requests for this key")
                 },
-            })
+            })?;
+        match self.spend.exhausted(&who, SystemTime::now()) {
+            // Not 429, which clients retry: waiting a few seconds will not help.
+            Some((period, _)) => Err(Failure::new(
+                StatusCode::FORBIDDEN,
+                match period {
+                    Period::Day => "the budget for today is spent",
+                    Period::Month => "the budget for this month is spent",
+                },
+            )),
+            None => Ok(who),
+        }
     }
 }
 
@@ -190,8 +206,9 @@ impl Gateway {
 ///
 /// Unless `access` is open, a request must carry one of its keys as a bearer token, in `x-api-key`
 /// or in `x-goog-api-key`, and is held to that key's limits. When it is open, anyone who can reach
-/// the server can spend on the providers.
-pub fn router(client: Client, routing: Routing, access: Access) -> Router {
+/// the server can spend on the providers. What each request costs is counted in `spend`, and a
+/// caller whose budget there is used up is turned away.
+pub fn router(client: Client, routing: Routing, access: Access, spend: Spend) -> Router {
     Router::new()
         .route(
             "/v1/chat/completions",
@@ -210,6 +227,7 @@ pub fn router(client: Client, routing: Routing, access: Access) -> Router {
             client,
             routing,
             access,
+            spend: Arc::new(spend),
         }))
 }
 
@@ -255,19 +273,34 @@ async fn handle(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    serve(format, target, &gateway, &headers, body)
-        .await
-        .unwrap_or_else(|failure| failure.respond(format))
+    let who = match gateway.admit(&headers) {
+        Ok(who) => who,
+        Err(failure) => return failure.respond(format),
+    };
+    let budgeted = gateway.spend.budgeted(&who);
+    let work = serve(format, target, gateway, who, headers, body);
+    let result = if budgeted {
+        // Carried through even if the client goes away, so that what is billed is counted.
+        tokio::spawn(work).await.unwrap_or_else(|_| {
+            Err(Failure::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the request was not finished",
+            ))
+        })
+    } else {
+        work.await
+    };
+    result.unwrap_or_else(|failure| failure.respond(format))
 }
 
 async fn serve(
     format: Format,
     target: Option<Target>,
-    gateway: &Gateway,
-    headers: &HeaderMap,
+    gateway: Arc<Gateway>,
+    who: Who,
+    headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, Failure> {
-    gateway.admit(headers)?;
     // A web page cannot send this type to another origin without permission.
     let json_type = headers
         .get(header::CONTENT_TYPE)
@@ -294,15 +327,94 @@ async fn serve(
     }
     // Built first: until the provider names its model, a stream repeats the one asked for.
     let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
-    match (attempt(gateway, codec.as_ref(), &incoming).await?, encoder) {
-        (Answer::Stream(first, events), Some(encoder)) => Ok(reply_stream(format, first, *events, encoder)),
+    let (answer, model) = attempt(&gateway, &who, codec.as_ref(), &incoming).await?;
+    let meter = Meter {
+        spend: gateway.spend.clone(),
+        who,
+        model,
+    };
+    match (answer, encoder) {
+        (Answer::Stream(first, events), Some(encoder)) => {
+            let mut events = Metered {
+                events: Some(events),
+                meter: Some(meter),
+            };
+            if let Some(first) = &first {
+                events.observe(first);
+            }
+            Ok(reply_stream(format, first, events, encoder))
+        }
         (Answer::Whole(reply), None) => {
+            meter.record(reply.usage);
             let body = codec
                 .encode_response(&reply)
                 .map_err(|error| Failure::provider(&error))?;
             Ok(([(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response())
         }
         _ => unreachable!("a stream is answered with a stream"),
+    }
+}
+
+/// Where the cost of one request goes.
+struct Meter {
+    spend: Arc<Spend>,
+    who: Who,
+    model: String,
+}
+
+impl Meter {
+    fn record(self, usage: Usage) {
+        self.spend.record(&self.who, &self.model, usage, SystemTime::now());
+    }
+}
+
+/// A provider's stream, whose usage is counted when its last event says what it was.
+struct Metered {
+    events: Option<Box<EventStream>>,
+    meter: Option<Meter>,
+}
+
+impl Metered {
+    fn observe(&mut self, event: &Event) {
+        if let Event::Done(reply) = event
+            && let Some(meter) = self.meter.take()
+        {
+            meter.record(reply.usage);
+        }
+    }
+
+    async fn next(&mut self) -> Result<Option<Event>, Error> {
+        let Some(events) = &mut self.events else {
+            return Ok(None);
+        };
+        let next = events.next().await;
+        if let Ok(Some(event)) = &next {
+            self.observe(event);
+        }
+        next
+    }
+}
+
+/// A client that stops reading must not get the reply free of its budget: the rest is read
+/// from the provider for the sake of the count. Without a budget the request is dropped.
+impl Drop for Metered {
+    fn drop(&mut self) {
+        let Some(meter) = self.meter.take() else {
+            return;
+        };
+        if !meter.spend.budgeted(&meter.who) {
+            return;
+        }
+        if let Some(mut events) = self.events.take() {
+            tokio::spawn(async move {
+                while let Ok(Some(event)) = events.next().await {
+                    if let Event::Done(reply) = event {
+                        meter.record(reply.usage);
+                        break;
+                    }
+                }
+            });
+        }
     }
 }
 
@@ -313,12 +425,24 @@ enum Answer {
     Stream(Option<Event>, Box<EventStream>),
 }
 
-/// Tries the targets of the model asked for until one answers.
-async fn attempt(gateway: &Gateway, codec: &dyn ServerProtocol, incoming: &Incoming) -> Result<Answer, Failure> {
+/// Tries the targets of the model asked for until one answers, and says which did.
+async fn attempt(
+    gateway: &Gateway,
+    who: &Who,
+    codec: &dyn ServerProtocol,
+    incoming: &Incoming,
+) -> Result<(Answer, String), Failure> {
     let plan = gateway.routing.plan(&incoming.request.model);
     let (mut failed, mut refused) = (None, None);
     for (at, model) in plan.iter().enumerate() {
         let last = at + 1 == plan.len();
+        if gateway.spend.budgeted(who) && !gateway.spend.priced(model) {
+            refused.get_or_insert(Failure::new(
+                StatusCode::BAD_REQUEST,
+                format!("no price is set for {model}, which a budget needs"),
+            ));
+            continue;
+        }
         let request = match addressed(gateway, codec, incoming, model) {
             Ok(request) => request,
             Err(failure) => {
@@ -333,7 +457,7 @@ async fn attempt(gateway: &Gateway, codec: &dyn ServerProtocol, incoming: &Incom
             client.send(&request).await.map(|reply| Answer::Whole(Box::new(reply)))
         };
         let error = match answer {
-            Ok(answer) => return Ok(answer),
+            Ok(answer) => return Ok((answer, model.clone())),
             Err(error) => error,
         };
         // Another target may be able to express what this one cannot.
@@ -409,12 +533,7 @@ fn addressed(
 }
 
 /// Sends each event on as it arrives. Dropping the response drops the request to the provider.
-fn reply_stream(
-    format: Format,
-    first: Option<Event>,
-    events: EventStream,
-    encoder: Box<dyn StreamEncoder>,
-) -> Response {
+fn reply_stream(format: Format, first: Option<Event>, events: Metered, encoder: Box<dyn StreamEncoder>) -> Response {
     let frames = stream::unfold(Some((first, events, encoder)), move |state| async move {
         let (first, mut events, mut encoder) = state?;
         let next = match first {

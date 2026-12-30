@@ -34,11 +34,25 @@ pub struct Access {
     used: Mutex<HashMap<Owner, Allowance>>,
 }
 
-/// What a limit is on.
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Owner {
+/// What a limit or a budget is on.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Owner {
     Key(String),
     Team(String),
+}
+
+/// Whose a request is. Both are `None` when the gateway takes anyone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Who {
+    pub key: Option<String>,
+    pub team: Option<String>,
+}
+
+impl Who {
+    pub fn owners(&self) -> impl Iterator<Item = Owner> {
+        let key = self.key.clone().map(Owner::Key);
+        key.into_iter().chain(self.team.clone().map(Owner::Team))
+    }
 }
 
 /// What is left of a limit, which refills evenly over a minute.
@@ -78,9 +92,9 @@ impl Access {
     /// # Errors
     ///
     /// Why the request is turned away.
-    pub fn admit(&self, given: Option<&str>, now: Instant) -> Result<(), Refusal> {
+    pub fn admit(&self, given: Option<&str>, now: Instant) -> Result<Who, Refusal> {
         if self.is_open() {
-            return Ok(());
+            return Ok(Who::default());
         }
         let caller = given.and_then(|given| {
             // Every key and every byte is compared, so the time taken does not tell how much of a
@@ -127,7 +141,10 @@ impl Access {
             return Err(Refusal::Limited(wait));
         }
         used.extend(taken);
-        Ok(())
+        Ok(Who {
+            key: Some(caller.name.clone()),
+            team: caller.team.clone(),
+        })
     }
 }
 
