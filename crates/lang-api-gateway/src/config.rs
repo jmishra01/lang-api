@@ -1,4 +1,4 @@
-//! The file that names the gateway's providers, models, callers and budgets. Keys stay in the environment.
+//! The file that names the gateway's providers, models, callers, budgets and cache. Keys stay in the environment.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -8,9 +8,14 @@ use lang_api::Client;
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat};
 use serde::Deserialize;
 
+use crate::Setup;
 use crate::access::{Access, Caller, Owner};
+use crate::cache::Cache;
 use crate::routing::{COOLDOWN, Routing, Target};
 use crate::spend::{Budget, Period, Price, Spend};
+
+/// Room for replies, unless set otherwise.
+const CACHE_MEGABYTES: usize = 64;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +32,14 @@ struct File {
     #[serde(default)]
     prices: BTreeMap<String, Cost>,
     spend: Option<Store>,
+    cache: Option<Keep>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Keep {
+    ttl_seconds: u64,
+    max_megabytes: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -118,12 +131,12 @@ enum Api {
     Gemini,
 }
 
-/// The providers, model names, gateway keys and budgets that a TOML file sets. `env` reads an environment variable.
+/// The providers, model names, gateway keys and budgets and cache that a TOML file sets. `env` reads an environment variable.
 ///
 /// # Errors
 ///
 /// A message saying what is wrong with the file, or which variable it names is not set.
-pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client, Routing, Access, Spend), String> {
+pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, String> {
     // The message alone: the full error quotes the line, which may hold a key put there by mistake.
     let file: File = toml::from_str(text).map_err(|error| {
         let line = error
@@ -181,7 +194,24 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client,
     let cooldown = file.routing.cooldown_seconds.map_or(COOLDOWN, Duration::from_secs);
     let spend = spend(&client, file.prices, &file.keys, &file.teams, file.spend)?;
     let access = access(file.keys, file.teams, env)?;
-    Ok((client, Routing::new(models, cooldown), access, spend))
+    let cache = match file.cache {
+        Some(keep) => {
+            let megabytes = keep.max_megabytes.unwrap_or(CACHE_MEGABYTES);
+            if keep.ttl_seconds == 0 || megabytes == 0 {
+                return Err("[cache]: ttl_seconds and max_megabytes must be above 0".to_owned());
+            }
+            let ttl = Duration::from_secs(keep.ttl_seconds);
+            Cache::new(ttl, megabytes.saturating_mul(1024 * 1024))
+        }
+        None => Cache::default(),
+    };
+    Ok(Setup {
+        client,
+        routing: Routing::new(models, cooldown),
+        access,
+        spend,
+        cache,
+    })
 }
 
 fn spend(

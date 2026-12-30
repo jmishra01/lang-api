@@ -25,6 +25,7 @@
 - A model name in the gateway's file can have several targets, with fallback, weights and a cooldown.
 - Gateway keys for callers and teams, with limits on requests per minute.
 - Model prices in the gateway's file, with costs counted per key and team, and daily or monthly budgets.
+- An optional response cache in the gateway for repeated requests.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.
