@@ -73,8 +73,9 @@ mod tests {
     #[test]
     fn backoff_doubles_up_to_a_cap_and_long_waits_give_up() {
         for (attempt, full) in [(0, 500), (1, 1000), (10, 8000), (u32::MAX, 8000)] {
-            let wait = delay(attempt, None).unwrap().as_millis();
-            assert!(wait > full * 3 / 4 && wait <= full, "{attempt}: {wait}");
+            let (wait, full) = (delay(attempt, None).unwrap(), Duration::from_millis(full));
+            // Compared as durations: in whole milliseconds, the shortest waits round down to the limit.
+            assert!(wait > full * 3 / 4 && wait <= full, "{attempt}: {wait:?}");
         }
         assert_eq!(delay(0, Some(MAX_WAIT)), Some(MAX_WAIT));
         assert_eq!(delay(0, Some(MAX_WAIT + Duration::from_secs(1))), None);
