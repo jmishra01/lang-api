@@ -2,10 +2,11 @@
 //! `generateContent` requests and sends each to the provider named in its `provider:model` string.
 
 pub mod config;
+pub mod routing;
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -16,9 +17,11 @@ use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use futures_util::stream;
-use lang_api::protocol::{Anthropic, GenerateContent, OpenAiChat, ServerProtocol, StreamEncoder};
-use lang_api::{Client, Error, Event, EventStream};
+use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAiChat, ServerProtocol, StreamEncoder};
+use lang_api::{Client, Error, Event, EventStream, Request};
 use serde_json::{Value, json};
+
+use crate::routing::Routing;
 
 /// Room for the images and files a request can carry.
 const BODY_LIMIT: usize = 32 * 1024 * 1024;
@@ -123,7 +126,11 @@ impl Failure {
                 body,
                 rate_limit,
             } => Self {
-                status: StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_GATEWAY),
+                // An error can also arrive inside a reply that began with success.
+                status: StatusCode::from_u16(*status)
+                    .ok()
+                    .filter(|status| status.is_client_error() || status.is_server_error())
+                    .unwrap_or(StatusCode::BAD_GATEWAY),
                 message: body.clone(),
                 retry_after: rate_limit.retry_after.map(|wait| wait.as_secs()),
             },
@@ -147,8 +154,9 @@ impl Failure {
 
 struct Gateway {
     client: Client,
-    /// Aliases for `provider:model` strings.
-    models: HashMap<String, String>,
+    /// The same without retries, for a target that has another waiting behind it.
+    once: Client,
+    routing: Routing,
     key: Option<String>,
 }
 
@@ -171,11 +179,12 @@ impl Gateway {
 
 /// `POST /v1/chat/completions`, `POST /v1/messages` and, under `/v1` and `/v1beta`,
 /// `POST models/{model}:generateContent` and `:streamGenerateContent?alt=sse`, served by the
-/// providers of `client`. A model named in `models` stands for its `provider:model` there.
+/// providers of `client`. A name that `routing` knows goes to its targets: the next is tried
+/// when one is rate limited, fails or cannot be reached.
 ///
 /// With a `key`, a request must carry it as a bearer token, in `x-api-key` or in `x-goog-api-key`. Without one, anyone
 /// who can reach the server can spend on the providers.
-pub fn router(client: Client, models: HashMap<String, String>, key: Option<String>) -> Router {
+pub fn router(client: Client, routing: Routing, key: Option<String>) -> Router {
     Router::new()
         .route(
             "/v1/chat/completions",
@@ -189,7 +198,12 @@ pub fn router(client: Client, models: HashMap<String, String>, key: Option<Strin
         .route("/v1/models/{*target}", post(gemini))
         .route("/v1beta/models/{*target}", post(gemini))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .with_state(Arc::new(Gateway { client, models, key }))
+        .with_state(Arc::new(Gateway {
+            once: client.clone().max_retries(0),
+            client,
+            routing,
+            key,
+        }))
 }
 
 /// What the URL says, in the format that keeps the model and the choice to stream there.
@@ -273,15 +287,112 @@ async fn serve(
     if let Some(target) = target {
         incoming.stream = target.stream;
     }
-    let model = gateway.models.get(&incoming.request.model);
-    let model = model.unwrap_or(&incoming.request.model).clone();
+    // Built first: until the provider names its model, a stream repeats the one asked for.
+    let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
+    match (attempt(gateway, codec.as_ref(), &incoming).await?, encoder) {
+        (Answer::Stream(first, events), Some(encoder)) => Ok(reply_stream(format, first, *events, encoder)),
+        (Answer::Whole(reply), None) => {
+            let body = codec
+                .encode_response(&reply)
+                .map_err(|error| Failure::provider(&error))?;
+            Ok(([(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response())
+        }
+        _ => unreachable!("a stream is answered with a stream"),
+    }
+}
+
+/// What a provider gave back.
+enum Answer {
+    Whole(Box<lang_api::Response>),
+    /// The first event, if it was waited for, and the rest.
+    Stream(Option<Event>, Box<EventStream>),
+}
+
+/// Tries the targets of the model asked for until one answers.
+async fn attempt(gateway: &Gateway, codec: &dyn ServerProtocol, incoming: &Incoming) -> Result<Answer, Failure> {
+    let plan = gateway.routing.plan(&incoming.request.model);
+    let (mut failed, mut refused) = (None, None);
+    for (at, model) in plan.iter().enumerate() {
+        let last = at + 1 == plan.len();
+        let request = match addressed(gateway, codec, incoming, model) {
+            Ok(request) => request,
+            Err(failure) => {
+                refused.get_or_insert(failure);
+                continue;
+            }
+        };
+        let client = if last { &gateway.client } else { &gateway.once };
+        let answer = if incoming.stream {
+            open(client, &request, !last).await
+        } else {
+            client.send(&request).await.map(|reply| Answer::Whole(Box::new(reply)))
+        };
+        let error = match answer {
+            Ok(answer) => return Ok(answer),
+            Err(error) => error,
+        };
+        // Another target may be able to express what this one cannot.
+        if matches!(error, Error::Unsupported(_)) {
+            refused.get_or_insert(Failure::provider(&error));
+            continue;
+        }
+        let Some(asked) = passing(&error) else {
+            return Err(Failure::provider(&error));
+        };
+        gateway.routing.failed(model, asked);
+        // A provider that timed out may still be working on the request.
+        if matches!(&error, Error::Http(error) if error.is_timeout() && !error.is_connect()) {
+            return Err(Failure::provider(&error));
+        }
+        if !last {
+            eprintln!("{model} failed, trying the next target");
+        }
+        failed = Some(Failure::provider(&error));
+    }
+    Err(failed
+        .or(refused)
+        .unwrap_or_else(|| Failure::new(StatusCode::NOT_FOUND, "no target for this model")))
+}
+
+/// Starts a stream. With `wait`, also reads its first event: once a piece has gone out to the
+/// client there is no other target to move to.
+async fn open(client: &Client, request: &Request, wait: bool) -> Result<Answer, Error> {
+    let mut events = client.stream(request).await?;
+    let first = if wait { events.next().await? } else { None };
+    Ok(Answer::Stream(first, Box::new(events)))
+}
+
+/// Whether a failure is the target's and may pass, or is one another target would not share; the
+/// wait its provider asked for, if it did. A request that is wrong in itself is neither.
+fn passing(error: &Error) -> Option<Option<Duration>> {
+    match error {
+        // Status 200 is an error that arrived inside a stream or a reply.
+        Error::Api {
+            status: 200 | 401 | 403 | 408 | 429 | 500..,
+            rate_limit,
+            ..
+        } => Some(rate_limit.retry_after),
+        Error::Http(_) | Error::Decode(_) => Some(None),
+        _ => None,
+    }
+}
+
+/// The request as it goes to one target.
+fn addressed(
+    gateway: &Gateway,
+    codec: &dyn ServerProtocol,
+    incoming: &Incoming,
+    model: &str,
+) -> Result<Request, Failure> {
     let spoken = gateway
         .client
-        .protocol_of(&model)
+        .protocol_of(model)
         .map_err(|error| Failure::request(&error))?;
+    let mut request = incoming.request.clone();
+    model.clone_into(&mut request.model);
     if spoken == codec.format() {
-        incoming.request.extra = std::mem::take(&mut incoming.untranslated);
-        incoming.request.extra.append(&mut incoming.verbatim);
+        request.extra = incoming.untranslated.clone();
+        request.extra.extend(incoming.verbatim.clone());
     } else if !incoming.untranslated.is_empty() {
         let fields: Vec<&str> = incoming.untranslated.keys().map(String::as_str).collect();
         return Err(Failure::new(
@@ -289,34 +400,23 @@ async fn serve(
             format!("unsupported for this provider: {}", fields.join(", ")),
         ));
     }
-
-    // Built first: until the provider names its model, a stream repeats the one asked for.
-    let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
-    incoming.request.model = model;
-    if let Some(encoder) = encoder {
-        let events = gateway
-            .client
-            .stream(&incoming.request)
-            .await
-            .map_err(|error| Failure::provider(&error))?;
-        return Ok(reply_stream(format, events, encoder));
-    }
-    let reply = gateway
-        .client
-        .send(&incoming.request)
-        .await
-        .map_err(|error| Failure::provider(&error))?;
-    let body = codec
-        .encode_response(&reply)
-        .map_err(|error| Failure::provider(&error))?;
-    Ok(([(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response())
+    Ok(request)
 }
 
 /// Sends each event on as it arrives. Dropping the response drops the request to the provider.
-fn reply_stream(format: Format, events: EventStream, encoder: Box<dyn StreamEncoder>) -> Response {
-    let frames = stream::unfold(Some((events, encoder)), move |state| async move {
-        let (mut events, mut encoder) = state?;
-        let pushed = match events.next().await {
+fn reply_stream(
+    format: Format,
+    first: Option<Event>,
+    events: EventStream,
+    encoder: Box<dyn StreamEncoder>,
+) -> Response {
+    let frames = stream::unfold(Some((first, events, encoder)), move |state| async move {
+        let (first, mut events, mut encoder) = state?;
+        let next = match first {
+            Some(event) => Ok(Some(event)),
+            None => events.next().await,
+        };
+        let pushed = match next {
             Ok(Some(event)) => {
                 let done = matches!(event, Event::Done(_));
                 encoder.push(&event).map(|data| (data, done))
@@ -330,7 +430,7 @@ fn reply_stream(format: Format, events: EventStream, encoder: Box<dyn StreamEnco
                 if done && matches!(format, Format::OpenAi) {
                     frames.push(Frame::default().data("[DONE]"));
                 }
-                (frames, (!done).then_some((events, encoder)))
+                (frames, (!done).then_some((None, events, encoder)))
             }
             // The status is already sent, so the error goes in the stream, which then ends.
             Err(error) => {

@@ -1,17 +1,53 @@
 //! The file that names the gateway's providers and models. Keys stay in the environment.
 
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use lang_api::Client;
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat};
 use serde::Deserialize;
+
+use crate::routing::{COOLDOWN, Routing, Target};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     providers: BTreeMap<String, Provider>,
     #[serde(default)]
-    models: HashMap<String, String>,
+    models: BTreeMap<String, Model>,
+    #[serde(default)]
+    routing: Settings,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    cooldown_seconds: Option<u64>,
+}
+
+/// One target, or several.
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "a provider:model string, or a list of them or of { model, weight }"
+)]
+enum Model {
+    One(String),
+    Many(Vec<Entry>),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a provider:model string, or { model, weight }")]
+enum Entry {
+    Plain(String),
+    Weighted(Weighted),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Weighted {
+    model: String,
+    weight: u32,
 }
 
 #[derive(Deserialize)]
@@ -32,12 +68,12 @@ enum Api {
     Gemini,
 }
 
-/// The providers and model aliases that a TOML file sets. `env` reads an environment variable.
+/// The providers and model names that a TOML file sets. `env` reads an environment variable.
 ///
 /// # Errors
 ///
 /// A message saying what is wrong with the file, or which variable it names is not set.
-pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client, HashMap<String, String>), String> {
+pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client, Routing), String> {
     // The message alone: the full error quotes the line, which may hold a key put there by mistake.
     let file: File = toml::from_str(text).map_err(|error| {
         let line = error
@@ -73,12 +109,37 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client,
         };
     }
 
-    for (alias, model) in &file.models {
-        client
-            .protocol_of(model)
-            .map_err(|error| format!("model {alias:?}: {error}"))?;
+    let mut models = HashMap::new();
+    for (name, model) in file.models {
+        let targets = match model {
+            Model::One(model) => vec![Target::new(model)],
+            Model::Many(entries) => entries.into_iter().map(target).collect(),
+        };
+        if targets.is_empty() {
+            return Err(format!("model {name:?} has no target"));
+        }
+        for target in &targets {
+            if target.weight == Some(0) {
+                return Err(format!("model {name:?}: a weight must be above 0"));
+            }
+            client
+                .protocol_of(&target.model)
+                .map_err(|error| format!("model {name:?}: {error}"))?;
+        }
+        models.insert(name, targets);
     }
-    Ok((client, file.models))
+    let cooldown = file.routing.cooldown_seconds.map_or(COOLDOWN, Duration::from_secs);
+    Ok((client, Routing::new(models, cooldown)))
+}
+
+fn target(entry: Entry) -> Target {
+    match entry {
+        Entry::Plain(model) => Target::new(model),
+        Entry::Weighted(Weighted { model, weight }) => Target {
+            model,
+            weight: Some(weight),
+        },
+    }
 }
 
 fn add(

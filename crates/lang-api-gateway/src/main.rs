@@ -1,8 +1,8 @@
-use std::collections::HashMap;
 use std::process::ExitCode;
 
 use lang_api::Client;
 use lang_api_gateway::config;
+use lang_api_gateway::routing::Routing;
 use tokio::net::TcpListener;
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:4000";
@@ -23,12 +23,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let address = value("LANG_API_GATEWAY_ADDRESS").unwrap_or_else(|| DEFAULT_ADDRESS.to_owned());
     let key = value("LANG_API_GATEWAY_KEY");
 
-    let (client, models) = match value("LANG_API_GATEWAY_CONFIG") {
+    let (client, routing) = match value("LANG_API_GATEWAY_CONFIG") {
         Some(path) => {
             let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
             config::load(&text, |name| std::env::var(name).ok()).map_err(|error| format!("{path}: {error}"))?
         }
-        None => (Client::from_env(), HashMap::new()),
+        None => (Client::from_env(), Routing::default()),
     };
 
     let listener = TcpListener::bind(&address).await?;
@@ -37,6 +37,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("set LANG_API_GATEWAY_KEY to listen on {address}, which others can reach").into());
     }
     eprintln!("listening on http://{address}");
-    axum::serve(listener, lang_api_gateway::router(client, models, key)).await?;
+    axum::serve(listener, lang_api_gateway::router(client, routing, key)).await?;
     Ok(())
 }

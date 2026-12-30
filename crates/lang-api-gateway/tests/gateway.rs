@@ -5,9 +5,11 @@ mod server;
 
 use lang_api::Client;
 use lang_api::protocol::{Anthropic, OpenAiChat};
+use lang_api_gateway::routing::{Routing, Target};
 use reqwest::Response;
 use serde_json::{Value, json};
 use server::serve_each;
+use std::time::Duration;
 
 /// Starts a gateway with the providers `chat` and `claude`, both at `provider`.
 async fn gateway(provider: &str, key: Option<&str>) -> String {
@@ -17,7 +19,17 @@ async fn gateway(provider: &str, key: Option<&str>) -> String {
         .max_retries(0);
     let router = lang_api_gateway::router(
         client,
-        [("fast".to_owned(), "chat:real".to_owned())].into(),
+        Routing::new(
+            [
+                ("fast".to_owned(), vec![Target::new("chat:real")]),
+                (
+                    "safe".to_owned(),
+                    vec![Target::new("claude:first"), Target::new("chat:second")],
+                ),
+            ]
+            .into(),
+            Duration::from_secs(60),
+        ),
         key.map(str::to_owned),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -272,4 +284,67 @@ async fn an_alias_stands_for_its_model() {
     for request in requests.join().unwrap() {
         assert!(request.contains("\"model\":\"real\""), "{request}");
     }
+}
+
+#[tokio::test]
+async fn the_next_target_answers_when_one_fails() {
+    let (provider, requests) = serve_each(vec![
+        ("529 Overloaded", "", r#"{"error":"busy"}"#),
+        ("200 OK", "", CHAT_REPLY),
+        ("200 OK", "", CHAT_REPLY),
+    ]);
+    let url = gateway(&provider, None).await;
+
+    let first = post(format!("{url}/chat/completions"), &ask("safe")).await.status();
+    let second = post(format!("{url}/chat/completions"), &ask("safe")).await.status();
+
+    assert_eq!((first.as_u16(), second.as_u16()), (200, 200));
+    let requests = requests.join().unwrap();
+    assert!(requests[0].starts_with("POST /v1/messages"));
+    // Then the one that failed is passed over.
+    assert!(requests[1].contains("\"second\"") && requests[2].contains("\"second\""));
+}
+
+#[tokio::test]
+async fn a_stream_moves_on_before_its_first_piece() {
+    const OVERLOADED: &str = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\n";
+    let (provider, requests) = serve_each(vec![("200 OK", "", OVERLOADED), ("200 OK", "", CHAT_STREAM)]);
+    let url = gateway(&provider, None).await;
+    let mut body = ask("safe");
+    body["stream"] = json!(true);
+
+    let stream = post(format!("{url}/chat/completions"), &body)
+        .await
+        .text()
+        .await
+        .unwrap();
+
+    assert!(stream.contains("\"content\":\"hello\""), "{stream}");
+    assert!(!stream.contains("overloaded"), "{stream}");
+    requests.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_bad_request_is_not_tried_elsewhere() {
+    let (provider, requests) = serve_each(vec![("400 Bad Request", "", r#"{"error":"no"}"#)]);
+    let url = gateway(&provider, None).await;
+
+    let status = post(format!("{url}/chat/completions"), &ask("safe")).await.status();
+
+    assert_eq!(status, 400);
+    assert_eq!(requests.join().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_target_that_cannot_express_the_request_is_skipped() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY)]);
+    let url = gateway(&provider, None).await;
+    // The Messages API has no temperature.
+    let mut body = ask("safe");
+    body["temperature"] = json!(0.5);
+
+    let status = post(format!("{url}/chat/completions"), &body).await.status();
+
+    assert_eq!(status, 200);
+    assert!(requests.join().unwrap()[0].starts_with("POST /v1/chat/completions"));
 }
