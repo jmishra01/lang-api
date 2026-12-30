@@ -14,6 +14,14 @@ let run = agent.run(Request::new("anthropic:claude-opus-5-6").user("Umbrella in 
 println!("{:?}: {}", run.stop, run.text());
 ```
 
+```toml
+[dependencies]
+lang-api = "0.2"
+lang-api-agent = "0.2"   # features = ["mcp"] for MCP
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+```
+
 ## Limits
 
 | Limit | Default |

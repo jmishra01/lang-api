@@ -52,7 +52,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 ## 0.3 Coverage
 
 - [x] OpenAI Chat Completions codec (covers Ollama, vLLM, Groq, DeepSeek, OpenRouter and others)
-- [ ] Gemini codec
+- [x] Gemini codec
 - [x] Image and file input, reasoning controls, prompt caching
 - [x] Structured output with typed extraction and validation retry
 - [x] Refusal fallback options
@@ -61,24 +61,24 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 ## 0.4 Gateway
 
 - [ ] Decode requests and encode responses for every codec
-- [ ] Server with OpenAI, Anthropic and Gemini compatible endpoints
+- [x] Server with OpenAI, Anthropic and Gemini compatible endpoints
 - [ ] Single-file configuration and container image
-- [ ] Routing, fallbacks, load balancing
+- [x] Routing, fallbacks, load balancing
 
 ## 0.5 Gateway controls
 
-- [ ] Virtual keys, teams, budgets, rate limits
+- [x] Virtual keys, teams, budgets, rate limits
 - [ ] Model registry with prices and cost tracking
-- [ ] Caching, guardrails
-- [ ] OpenTelemetry GenAI traces and Prometheus metrics
+- [x] Caching, guardrails
+- [x] OpenTelemetry GenAI traces and Prometheus metrics
 
 ## 0.6 Agents
 
-- [ ] Tool loop with step, token and cost limits
-- [ ] Hooks and human approval before a tool runs
-- [ ] Sessions, saved state, context compaction
-- [ ] MCP client and server through `rmcp`
-- [ ] Subagents and handoffs
+- [x] Tool loop with step, token and cost limits
+- [x] Hooks and human approval before a tool runs
+- [x] Sessions, saved state, context compaction
+- [x] MCP client and server through `rmcp`
+- [x] Subagents and handoffs
 
 ## Later, as demand shows
 
