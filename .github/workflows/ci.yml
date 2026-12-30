@@ -35,3 +35,13 @@ jobs:
           for features in "" openai anthropic gemini schemars serde; do
             cargo clippy --locked -p lang-api --no-default-features --features "$features"
           done
+
+  # Fails if the public API breaks without the version to match. See VERSIONING.md.
+  semver:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v7
+      # Builds with the latest stable Rust, not the minimum in rust-toolchain.toml.
+      - uses: obi1kenobi/cargo-semver-checks-action@v2
