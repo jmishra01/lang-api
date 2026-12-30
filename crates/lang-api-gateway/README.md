@@ -26,7 +26,7 @@ calls, not the newer Interactions API. Streaming needs `?alt=sse`, and the key g
 | Variable | Meaning |
 |---|---|
 | `LANG_API_GATEWAY_ADDRESS` | Where to listen; `127.0.0.1:4000` by default |
-| `LANG_API_GATEWAY_KEY` | Key that clients must send. Required to listen beyond this machine |
+| `LANG_API_GATEWAY_KEY` | A key that clients must send, with no limit. A key, here or in the config file, is required to listen beyond this machine |
 
 ## Container
 
@@ -70,6 +70,26 @@ cooldown_seconds = 30       # the default; 0 turns it off
 
 Only the providers in the file are used. A client can ask for `fast` or for any
 `provider:model`. A key written into the file is refused.
+
+### Keys and rate limits
+
+To give each caller their own gateway key, name the keys, and the teams that share a limit:
+
+```toml
+[keys.ci]
+key_env = "CI_GATEWAY_KEY"  # the variable that holds the key
+team = "research"           # optional
+requests_per_minute = 60    # optional
+
+[teams.research]
+requests_per_minute = 200   # shared by the team's keys
+```
+
+Callers send a gateway key and never see a provider's. With any key set, a request without one is
+refused. A request over a limit gets status 429 with `retry-after`. A limit allows that many at
+once and then refills evenly over a minute. Every request with a valid key counts, including one
+that then fails. The counts are kept in memory, so they start again when the gateway does, and
+each instance keeps its own.
 
 ### When a target fails
 
