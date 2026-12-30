@@ -10,7 +10,7 @@ APIs may change between 0.x releases; see the [changelog](https://github.com/jmi
 
 ```toml
 [dependencies]
-lang-api = "0.2"
+lang-api = "0.3"
 tokio = { version = "1", features = ["full"] }
 ```
 

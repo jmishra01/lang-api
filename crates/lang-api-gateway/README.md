@@ -30,8 +30,8 @@ calls, not the newer Interactions API. Streaming needs `?alt=sse`, and the key g
 
 ## Container
 
-The `Image` workflow publishes `ghcr.io/jmishra01/lang-api-gateway` for each version tag; no
-version has been published yet. To build it yourself:
+Each version is published as `ghcr.io/jmishra01/lang-api-gateway`, for example with the tag `0.3.0`.
+To build it yourself:
 
 ```console
 docker build -t lang-api-gateway .
