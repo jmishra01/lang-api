@@ -193,3 +193,68 @@ async fn a_saved_session_goes_on_where_it_stopped() {
     let requests = requests.join().unwrap();
     assert!(requests[1].contains("2 + 3?") && requests[1].contains("try again"));
 }
+
+const SUMMARY: &str = r#"{"id":"s","model":"m","choices":[{"message":{"content":"Asked for a sum; it is 5."},"finish_reason":"stop"}],"usage":{"prompt_tokens":30,"completion_tokens":4}}"#;
+
+#[tokio::test]
+async fn a_full_conversation_is_replaced_by_a_summary() {
+    let (url, requests) = serve_each(vec![
+        ("200 OK", "", CALLS),
+        ("200 OK", "", SUMMARY),
+        ("200 OK", "", ANSWER),
+    ]);
+
+    // The first reply holds 15 tokens.
+    let run = agent(&url)
+        .compact_at(15)
+        .max_steps(2)
+        .run(Request::new("local:m").user("2 + 3?"))
+        .await
+        .unwrap();
+
+    // The summary is not a step, but its tokens count.
+    assert_eq!((run.stop, run.session.steps), (Stop::Answered(FinishReason::Stop), 2));
+    assert_eq!(run.session.usage.input_tokens, 60);
+    assert_eq!(run.session.context_tokens, 21);
+    assert_eq!(run.session.messages.len(), 2);
+    let requests = requests.join().unwrap();
+    assert!(requests[1].contains("Write that summary") && requests[1].contains("there is no tool"));
+    assert!(requests[2].contains("it is 5") && !requests[2].contains("2 + 3?"));
+}
+
+#[tokio::test]
+async fn a_resumed_session_is_compacted_without_the_new_message() {
+    let (url, requests) = serve_each(vec![
+        ("200 OK", "", ANSWER),
+        ("200 OK", "", SUMMARY),
+        ("200 OK", "", ANSWER),
+    ]);
+    let agent = agent(&url).compact_at(21);
+    let first = agent.run(Request::new("local:m").user("2 + 3?")).await.unwrap();
+
+    let next = agent
+        .resume(first.session, Request::new("local:m").user("and doubled?"))
+        .await
+        .unwrap();
+
+    assert_eq!(next.session.messages.len(), 3);
+    let requests = requests.join().unwrap();
+    assert!(requests[1].contains("2 + 3?") && !requests[1].contains("and doubled?"));
+    assert!(requests[2].contains("it is 5") && requests[2].contains("and doubled?"));
+    assert!(!requests[2].contains("2 + 3?"));
+}
+
+#[tokio::test]
+async fn a_summary_that_was_cut_off_is_not_used() {
+    const CUT: &str = r#"{"id":"s","model":"m","choices":[{"message":{"content":"Asked"},"finish_reason":"length"}],"usage":{"prompt_tokens":30,"completion_tokens":4}}"#;
+    let (url, requests) = serve_each(vec![("200 OK", "", CALLS), ("200 OK", "", CUT), ("200 OK", "", ANSWER)]);
+
+    let run = agent(&url)
+        .compact_at(15)
+        .run(Request::new("local:m").user("2 + 3?"))
+        .await
+        .unwrap();
+
+    assert_eq!(run.session.messages.len(), 4);
+    assert!(requests.join().unwrap()[2].contains("2 + 3?"));
+}

@@ -45,6 +45,21 @@ back its session.
 
 Saving happens between runs: a run that is waiting for approval cannot be saved and left.
 
+## Long conversations
+
+With `compact_at`, a conversation that has grown to that many tokens is replaced by a summary that
+the model writes, before it is asked anything else:
+
+```rust,ignore
+let agent = Agent::new(client).compact_at(150_000);
+```
+
+The library has no list of context limits, so choose a number well below your model's, to leave
+room for the next tool results and the summary. The whole conversation becomes one message: exact
+wording, attached files and images are lost, and the session holds only the summary. A message you
+add when resuming is kept as it is. Asking for the summary counts towards the token and cost
+limits, not the steps.
+
 ## Tools
 
 A tool that returns an error, a call for a tool that is not there and arguments that are not JSON
@@ -75,5 +90,5 @@ the hook changes arguments, the conversation still shows the model's.
 
 ## What is not here yet
 
-Streaming, compaction of long conversations, MCP and subagents. See the
+Streaming, MCP and subagents. See the
 [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
