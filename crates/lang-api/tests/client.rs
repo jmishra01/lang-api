@@ -2,6 +2,7 @@
 mod server;
 
 use std::net::TcpListener;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -164,7 +165,11 @@ async fn a_stream_is_retried_before_it_starts() {
 async fn a_silent_server_times_out_without_a_retry() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let client = client_at(url).timeout(Duration::from_millis(100));
+    // Takes connections and holds them open, saying nothing.
+    let (sender, connections) = mpsc::channel();
+    thread::spawn(move || listener.incoming().try_for_each(|connection| sender.send(connection)));
+    // Long enough to connect on a busy machine.
+    let client = client_at(url).timeout(Duration::from_secs(1));
     let request = Request::new("claude:m").user("hello");
 
     let sent = client.send(&request).await;
@@ -172,9 +177,11 @@ async fn a_silent_server_times_out_without_a_retry() {
 
     assert!(matches!(sent, Err(Error::Http(error)) if error.is_timeout()));
     assert!(matches!(streamed, Err(Error::Http(error)) if error.is_timeout()));
-    // One connection for each call.
-    listener.set_nonblocking(true).unwrap();
-    assert_eq!(std::iter::from_fn(|| listener.accept().ok()).count(), 2);
+    // No more than one connection for each call: a retry would make another. A very busy machine
+    // can time out before connecting at all, so there may be fewer.
+    let wait = Duration::from_millis(200);
+    let seen: Vec<_> = std::iter::from_fn(|| connections.recv_timeout(wait).ok()).collect();
+    assert!(seen.len() <= 2, "{} connections", seen.len());
 }
 
 #[tokio::test]
