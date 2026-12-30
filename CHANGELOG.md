@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.3.0 - unreleased
+## 0.3.0 - 2026-12-30
 
-Changes that let the libraries grow without breaking users again.
+Changes that let the libraries grow without breaking users again, and a safer gateway.
 
 ### Breaking changes
 
@@ -26,7 +26,6 @@ Changes that let the libraries grow without breaking users again.
 - A web page can no longer reach a gateway without keys through DNS rebinding.
 - A model name with control characters is refused, so it cannot forge a log line.
 - With `redact_secrets`, text that only begins like a data URL is redacted as other text is.
-
 - What running requests may cost is set aside from a budget, so that requests sent together can no
   longer go far past it. One that comes when nothing is left to set aside gets status 429.
 - A provider's error message reaches the client only when it is about the request.

@@ -16,8 +16,8 @@ println!("{:?}: {}", run.stop, run.text());
 
 ```toml
 [dependencies]
-lang-api = "0.2"
-lang-api-agent = "0.2"   # features = ["mcp"] for MCP
+lang-api = "0.3"
+lang-api-agent = "0.3"   # features = ["mcp"] for MCP
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 ```
