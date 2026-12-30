@@ -1,5 +1,5 @@
 export const libraryToml = `[dependencies]
-lang-api = "0.2"
+lang-api = "0.3"
 tokio = { version = "1", features = ["full"] }`;
 
 export const libraryRust = `use lang_api::{Client, Request};
@@ -26,15 +26,15 @@ OPENAI_API_KEY=... lang-api-gateway`;
 
 export const gatewayDocker = `export LANG_API_GATEWAY_KEY=...   # clients must send this key
 docker run --rm -p 127.0.0.1:4000:4000 -e LANG_API_GATEWAY_KEY -e OPENAI_API_KEY \\
-  ghcr.io/jmishra01/lang-api-gateway:0.2.0`;
+  ghcr.io/jmishra01/lang-api-gateway:0.3.0`;
 
 export const gatewayCurl = `curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \\
   -d '{"model": "openai:gpt-4o-mini", "max_tokens": 100,
        "messages": [{"role": "user", "content": "Hi"}]}'`;
 
 export const agentToml = `[dependencies]
-lang-api = "0.2"
-lang-api-agent = "0.2"
+lang-api = "0.3"
+lang-api-agent = "0.3"
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }`;
 
@@ -44,15 +44,15 @@ use serde_json::json;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let weather = Tool {
-        name: "weather".into(),
-        description: "Current weather in a city".into(),
-        parameters: json!({
+    let weather = Tool::new(
+        "weather",
+        "Current weather in a city",
+        json!({
             "type": "object",
             "properties": { "city": { "type": "string" } },
             "required": ["city"]
         }),
-    };
+    );
     let agent = Agent::new(Client::from_env())
         .tool(weather, async |arguments| Ok(format!("Sunny in {}", arguments["city"])))
         .max_steps(5)

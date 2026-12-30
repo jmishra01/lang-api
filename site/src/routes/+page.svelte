@@ -21,7 +21,7 @@
 <main>
 
 <section class="hero wrap">
-  <p class="badge">Early release: 0.2.0</p>
+  <p class="badge">Early release: 0.3.0</p>
   <h1>One API for many LLM providers</h1>
   <p class="lead">A Rust library, command line tool, gateway and agent loop over OpenAI, Anthropic, Gemini and compatible servers.</p>
   <p class="actions">
@@ -69,7 +69,7 @@
 <section class="wrap" id="use">
   <h2>Four ways to use it</h2>
   <p>Models are named <code>provider:model</code>, so changing provider means changing one string. Building needs Rust 1.95 or newer.</p>
-  <p class="note">Coming from 0.1.0? The API has changed; see the <a href="https://github.com/jmishra01/lang-api/blob/main/CHANGELOG.md">changelog</a>.</p>
+  <p class="note">Coming from an earlier version? The API has changed; see the <a href="https://github.com/jmishra01/lang-api/blob/main/CHANGELOG.md">changelog</a>.</p>
 
   <article id="library">
     <h3>Library</h3>
