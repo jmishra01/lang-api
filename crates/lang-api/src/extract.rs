@@ -47,9 +47,7 @@ impl Client {
         let mut retries = self.extract_retries;
         loop {
             let mut response = self.send(&request).await?;
-            spent.input_tokens += response.usage.input_tokens;
-            spent.output_tokens += response.usage.output_tokens;
-            spent.cached_input_tokens += response.usage.cached_input_tokens;
+            spent += response.usage;
             response.usage = spent;
 
             // Asking again would not help a refusal, a cut off reply or a tool call.

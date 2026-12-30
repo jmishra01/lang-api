@@ -33,7 +33,8 @@ fn anthropic_reply() -> Value {
             { "type": "thinking", "thinking": "", "signature": "sig" },
             { "type": "tool_use", "id": "toolu_1", "name": "weather", "input": { "city": "Pune" } }
         ],
-        "usage": { "input_tokens": 15, "output_tokens": 5, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5 }
+        "usage": { "input_tokens": 15, "output_tokens": 5, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5,
+            "cache_creation": { "ephemeral_5m_input_tokens": 2, "ephemeral_1h_input_tokens": 3 } }
     })
 }
 
@@ -44,7 +45,11 @@ fn both_protocols_decode_to_the_same_meaning() {
         Anthropic.decode(anthropic_reply()).unwrap(),
     ] {
         assert_eq!(response.finish, FinishReason::ToolCalls);
-        assert_eq!(response.usage, usage(30, 5, 10));
+        let used = response.usage;
+        assert_eq!(
+            (used.input_tokens, used.output_tokens, used.cached_input_tokens),
+            (30, 5, 10)
+        );
         assert!(matches!(
             &response.message.content[..],
             [Part::ToolCall { name, arguments, .. }] if name == "weather" && arguments == r#"{"city":"Pune"}"#
@@ -124,7 +129,8 @@ fn anthropic_events(arguments: [&str; 2], stop_reason: &str) -> Vec<Value> {
     let stop = |index: u32| json!({ "type": "content_block_stop", "index": index });
     vec![
         json!({ "type": "message_start", "message": { "id": "msg_1", "model": "m", "content": [], "stop_reason": null,
-            "usage": { "input_tokens": 15, "output_tokens": 1, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5 } } }),
+            "usage": { "input_tokens": 15, "output_tokens": 1, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5,
+            "cache_creation": { "ephemeral_5m_input_tokens": 2, "ephemeral_1h_input_tokens": 3 } } } }),
         start(0, json!({ "type": "thinking", "thinking": "", "signature": "" })),
         delta(0, json!({ "type": "thinking_delta", "thinking": "hm" })),
         delta(0, json!({ "type": "signature_delta", "signature": "sig" })),
@@ -158,7 +164,8 @@ fn anthropic_stream_matches_the_whole_reply() {
                 { "type": "text", "text": "Checking." },
                 { "type": "tool_use", "id": "toolu_1", "name": "weather", "input": { "city": "Pune" } }
             ],
-            "usage": { "input_tokens": 15, "output_tokens": 5, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5 }
+            "usage": { "input_tokens": 15, "output_tokens": 5, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5,
+            "cache_creation": { "ephemeral_5m_input_tokens": 2, "ephemeral_1h_input_tokens": 3 } }
         }))
         .unwrap();
     let response = done(&events);
@@ -749,6 +756,13 @@ fn what_a_declining_model_left_half_done_is_dropped() {
     assert_eq!(replay.items, [text, search, found, fallback, thinking, call]);
     // Nothing is lost from the reply as received.
     assert_eq!(response.raw["content"].as_array().unwrap().len(), 9);
+}
+
+#[test]
+fn anthropic_says_what_was_written_to_its_cache() {
+    let usage = Anthropic.decode(anthropic_reply()).unwrap().usage;
+
+    assert_eq!((usage.cache_write_tokens, usage.cache_write_hour_tokens), (5, 3));
 }
 
 fn usage(input: u64, output: u64, cached: u64) -> Usage {

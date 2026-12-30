@@ -67,9 +67,11 @@ impl Metrics {
     /// What one reply used, and what it cost if the model has a price.
     pub fn usage(&self, who: &Who, model: &str, usage: Usage, cost: Option<f64>) {
         let cached = usage.cached_input_tokens.min(usage.input_tokens);
+        let written = usage.cache_write_tokens.min(usage.input_tokens - cached);
         let kinds = [
-            ("input", usage.input_tokens - cached),
+            ("input", usage.input_tokens - cached - written),
             ("cached_input", cached),
+            ("cache_write", written),
             ("output", usage.output_tokens),
         ];
         let [key, team] = owner(who);

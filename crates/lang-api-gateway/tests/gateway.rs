@@ -152,7 +152,7 @@ async fn errors_come_in_the_clients_format() {
         (
             "429 Too Many Requests",
             "retry-after: 7\r\n",
-            r#"{"error":"slow down"}"#,
+            r#"{"error":"slow down, org-abc"}"#,
         ),
         ("401 Unauthorized", "", r#"{"error":"bad key sk-abc"}"#),
     ]);
@@ -167,6 +167,7 @@ async fn errors_come_in_the_clients_format() {
     let limited = post(format!("{url}/chat/completions"), &ask("chat:m")).await;
     assert_eq!(limited.status(), 429);
     assert_eq!(limited.headers()["retry-after"], "7");
+    assert!(!limited.text().await.unwrap().contains("org-abc"));
 
     let denied = post(format!("{url}/chat/completions"), &ask("chat:m")).await;
     assert_eq!(denied.status(), 502);
@@ -400,7 +401,7 @@ async fn budgeted(provider: &str, usd: f64) -> String {
     let price = Price {
         input: 0.0,
         output: 1e6,
-        cached_input: None,
+        ..Price::default()
     };
     let budget = Budget { usd, per: Period::Day };
     let spend = Spend::new(
@@ -622,7 +623,7 @@ async fn metrics_say_what_happened_to_those_allowed_to_ask() {
     let price = Price {
         input: 0.0,
         output: 1e6,
-        cached_input: None,
+        ..Price::default()
     };
     setup.spend = Spend::new([("chat:m".to_owned(), price)].into(), [].into(), None);
     setup.metrics = Some(vec!["ops".to_owned()]);
@@ -674,4 +675,134 @@ async fn metrics_are_not_served_unless_set() {
     let reply = reqwest::get(format!("{url}/metrics")).await.unwrap();
 
     assert_eq!(reply.status(), 404);
+}
+
+async fn start(setup: Setup) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, lang_api_gateway::router(setup)).await.unwrap() });
+    url
+}
+
+async fn message_of(response: Response) -> String {
+    json_of(response).await["error"]["message"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn only_harmless_or_named_fields_are_passed_on() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY)]);
+    let client = Client::new().provider_at("chat", OpenAiChat::default(), "secret", &provider);
+    let mut setup = Setup::new(client);
+    setup.passed = [("chat".to_owned(), vec!["service_tier".to_owned()])].into();
+    let url = format!("{}/v1/chat/completions", start(setup).await);
+    let with = |field: &str, value: Value| {
+        let mut body = ask("chat:m");
+        body[field] = value;
+        body
+    };
+
+    for (field, value) in [("web_search_options", json!({})), ("store", json!(true))] {
+        let refused = post(url.clone(), &with(field, value)).await;
+        assert_eq!(refused.status(), 400);
+        assert!(message_of(refused).await.contains(field));
+    }
+    let mut body = with("service_tier", json!("priority"));
+    body["store"] = json!(false);
+    assert_eq!(post(url, &body).await.status(), 200);
+
+    let requests = requests.join().unwrap();
+    assert!(requests[0].contains("\"service_tier\":\"priority\"") && requests[0].contains("\"store\":false"));
+}
+
+#[tokio::test]
+async fn a_key_is_held_to_its_models_and_its_teams() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY); 2]);
+    let client = Client::new().provider_at("chat", OpenAiChat::default(), "secret", &provider);
+    let caller = |name: &str| Caller {
+        name: name.into(),
+        secret: name.into(),
+        team: Some("t".into()),
+        requests_per_minute: None,
+    };
+    let mut setup = Setup::new(client);
+    setup.routing = Routing::new(
+        [("fast".to_owned(), vec![Target::new("chat:real")])].into(),
+        Duration::from_secs(60),
+    );
+    setup.access = Access::new(vec![caller("k"), caller("other")], [].into());
+    let (own, team) = (Owner::Key("k".into()), Owner::Team("t".into()));
+    setup.access.only_models(own, vec!["fast".into(), "chat:x".into()]);
+    setup.access.only_models(team, vec!["fast".into(), "chat:m".into()]);
+    setup.cache = Cache::new(Duration::from_secs(60), 1 << 20);
+    let url = format!("{}/v1/messages", start(setup).await);
+
+    assert_eq!(keyed(&url, &ask("fast")).await.status(), 200);
+    // The other key's reply is kept for the team, but `k` may not have it.
+    let other = reqwest::Client::new().post(&url).bearer_auth("other");
+    assert_eq!(other.json(&ask("chat:m")).send().await.unwrap().status(), 200);
+    // The target of a name is not open under its own, and both lists count.
+    for model in ["chat:real", "chat:m", "chat:x"] {
+        assert_eq!(keyed(&url, &ask(model)).await.status(), 403, "{model}");
+    }
+    let mut body = ask("fast");
+    body["fallbacks"] = json!([{ "model": "chat:real" }]);
+    assert_eq!(keyed(&url, &body).await.status(), 400);
+    assert_eq!(requests.join().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn requests_sent_together_do_not_all_pass_a_budget() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", provider.local_addr().unwrap());
+    let (arrived, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
+    let answer = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    let gate = answer.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = provider.accept().await.unwrap();
+            let (arrived, gate) = (arrived.clone(), gate.clone());
+            tokio::spawn(async move {
+                let _ = socket.read(&mut [0; 4096]).await.unwrap();
+                arrived.send(()).unwrap();
+                gate.acquire().await.unwrap().forget();
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n";
+                let reply = format!("{head}content-length: {}\r\n\r\n{CHAT_REPLY}", CHAT_REPLY.len());
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            });
+        }
+    });
+    // A request may use 9 tokens, so 9 dollars, and uses one.
+    let url = budgeted(&address, 2.0).await;
+    let first = tokio::spawn({
+        let url = url.clone();
+        async move { keyed(&url, &ask("chat:m")).await.status() }
+    });
+    arrivals.recv().await.unwrap();
+
+    let second = keyed(&url, &ask("chat:m")).await;
+    assert_eq!(second.status(), 429);
+    assert_eq!(second.headers()["retry-after"], "1");
+
+    // What was set aside comes back, and only the real cost counts.
+    answer.add_permits(2);
+    assert_eq!(first.await.unwrap(), 200);
+    assert_eq!(keyed(&url, &ask("chat:m")).await.status(), 200);
+    assert_eq!(keyed(&url, &ask("chat:m")).await.status(), 403);
+}
+
+#[tokio::test]
+async fn without_named_readers_only_a_lone_key_reads_metrics() {
+    let read = async |keys: &[&str]| {
+        let mut setup = Setup::new(Client::new());
+        for key in keys {
+            setup.access.allow(*key, *key);
+        }
+        setup.metrics = Some(Vec::new());
+        let request = reqwest::Client::new().get(format!("{}/metrics", start(setup).await));
+        request.bearer_auth("a").send().await.unwrap().status().as_u16()
+    };
+
+    assert_eq!((read(&["a"]).await, read(&["a", "b"]).await), (200, 403));
 }

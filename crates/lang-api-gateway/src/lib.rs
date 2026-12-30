@@ -11,6 +11,7 @@ mod serve;
 pub mod spend;
 mod trace;
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -28,7 +29,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::stream;
 use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAiChat, ServerProtocol, StreamEncoder};
-use lang_api::{Client, Error, Event, EventStream, Request};
+use lang_api::{Client, Error, Event, EventStream, Part, Request, Usage};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -38,7 +39,7 @@ use crate::guard::Guardrail;
 use crate::metrics::{Metrics, Timer};
 use crate::routing::Routing;
 pub use crate::serve::serve;
-use crate::spend::{Period, Spend};
+use crate::spend::{Hold, Period, Refused, Spend};
 use crate::trace::Call;
 
 /// Room for the images and files a request can carry.
@@ -47,6 +48,33 @@ const BODY_LIMIT: usize = 32 * 1024 * 1024;
 const BODY_ROOM: usize = 256 * 1024 * 1024;
 /// How long a request body may take to arrive, unless set otherwise.
 const BODY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Fields of a provider's own that any client may set: they change the reply, not what a token
+/// costs, what the provider keeps or what else it does.
+const HARMLESS: [&str; 18] = [
+    "frequency_penalty",
+    "logit_bias",
+    "logprobs",
+    "metadata",
+    "parallel_tool_calls",
+    "presence_penalty",
+    "prompt_cache_key",
+    "response_format",
+    "safety_identifier",
+    "seed",
+    "stop",
+    "stop_sequences",
+    "thinking",
+    "tool_choice",
+    "top_k",
+    "top_logprobs",
+    "top_p",
+    "user",
+];
+/// The output, in tokens, that a request is taken to need when it sets no limit.
+const UNSTATED_OUTPUT: u64 = 4096;
+/// The input, in tokens, that an image or a file is taken to be.
+const ATTACHMENT: u64 = 2000;
 
 /// The format a client speaks.
 #[derive(Clone, Copy)]
@@ -140,7 +168,8 @@ impl Failure {
                 body,
                 ..
             } => {
-                eprintln!("the provider refused the gateway's key: {body}");
+                // Escaped, here and below: it may repeat a client's text, line breaks and all.
+                eprintln!("the provider refused the gateway's key: {body:?}");
                 Self::new(StatusCode::BAD_GATEWAY, "the provider refused the gateway's key")
             }
             Error::Api {
@@ -148,16 +177,27 @@ impl Failure {
                 body,
                 rate_limit,
             } => Self {
+                message: match status {
+                    // About the request, so of use to the client.
+                    400 | 404 | 413 | 422 => body.clone(),
+                    _ => {
+                        eprintln!("the provider failed with status {status}: {body:?}");
+                        match status {
+                            429 => "the provider is limiting requests",
+                            _ => "the provider failed",
+                        }
+                        .to_owned()
+                    }
+                },
                 // An error can also arrive inside a reply that began with success.
                 status: StatusCode::from_u16(*status)
                     .ok()
                     .filter(|status| status.is_client_error() || status.is_server_error())
                     .unwrap_or(StatusCode::BAD_GATEWAY),
-                message: body.clone(),
                 retry_after: rate_limit.retry_after.map(|wait| wait.as_secs()),
             },
             Error::Http(_) | Error::Decode(_) => {
-                eprintln!("{error}");
+                eprintln!("{:?}", error.to_string());
                 Self::new(StatusCode::BAD_GATEWAY, "no usable reply from the provider")
             }
             _ => Self::request(error),
@@ -184,8 +224,9 @@ struct Gateway {
     cache: Cache,
     guardrails: Vec<Box<dyn Guardrail>>,
     metrics: Arc<Metrics>,
-    /// Set when `/metrics` is served: the keys that may read it, or any key if empty.
+    /// Set when `/metrics` is served: the keys that may read it. A lone key may if empty.
     readers: Option<Vec<String>>,
+    passed: HashMap<String, Vec<String>>,
     /// What is left of the room for request bodies, in KiB.
     room: Arc<Semaphore>,
     body_timeout: Duration,
@@ -203,9 +244,13 @@ pub struct Setup {
     pub cache: Cache,
     /// Each sees a call in turn.
     pub guardrails: Vec<Box<dyn Guardrail>>,
-    /// To serve `/metrics`, the names of the keys that may read it; any key may if there are
-    /// none.
+    /// To serve `/metrics`, the names of the keys that may read it. Without names, a gateway with
+    /// one key lets that one, and a gateway with several lets none: they would see each other's.
     pub metrics: Option<Vec<String>>,
+    /// For each provider, the fields of its own that clients may set, beside those that only shape
+    /// the reply. Others are refused: they can cost more than the tokens that are counted, or keep
+    /// a conversation at the provider.
+    pub passed: HashMap<String, Vec<String>>,
     /// Bytes of request bodies held at once, over all requests; one that does not fit gets
     /// status 503. It bounds the memory that requests can take up.
     pub body_room: usize,
@@ -223,6 +268,7 @@ impl Setup {
             cache: Cache::default(),
             guardrails: Vec::new(),
             metrics: None,
+            passed: HashMap::new(),
             body_room: BODY_ROOM,
             body_timeout: BODY_TIMEOUT,
         }
@@ -247,12 +293,29 @@ async fn read_metrics(State(gateway): State<Arc<Gateway>>, headers: HeaderMap) -
         let Some(name) = gateway.access.name_of(given_key(&headers)) else {
             return StatusCode::UNAUTHORIZED.into_response();
         };
-        if !readers.is_empty() && !readers.iter().any(|reader| reader == name) {
-            return StatusCode::FORBIDDEN.into_response();
+        let allowed = if readers.is_empty() {
+            gateway.access.is_single()
+        } else {
+            readers.iter().any(|reader| reader == name)
+        };
+        if !allowed {
+            let why = "the gateway's config does not name this key under [metrics]";
+            return (StatusCode::FORBIDDEN, why).into_response();
         }
     }
     let kind = [(header::CONTENT_TYPE, "text/plain; version=0.0.4")];
     (kind, gateway.metrics.render()).into_response()
+}
+
+fn spent(period: Period) -> Failure {
+    // Not 429, which clients retry: waiting a few seconds will not help.
+    Failure::new(
+        StatusCode::FORBIDDEN,
+        match period {
+            Period::Day => "the budget for today is spent",
+            Period::Month => "the budget for this month is spent",
+        },
+    )
 }
 
 impl Gateway {
@@ -271,14 +334,7 @@ impl Gateway {
                 },
             })?;
         match self.spend.exhausted(&who, SystemTime::now()) {
-            // Not 429, which clients retry: waiting a few seconds will not help.
-            Some((period, _)) => Err(Failure::new(
-                StatusCode::FORBIDDEN,
-                match period {
-                    Period::Day => "the budget for today is spent",
-                    Period::Month => "the budget for this month is spent",
-                },
-            )),
+            Some((period, _)) => Err(spent(period)),
             None => Ok(who),
         }
     }
@@ -310,6 +366,7 @@ pub fn router(setup: Setup) -> Router {
         cache,
         guardrails,
         metrics,
+        passed,
         body_room,
         body_timeout,
     } = setup;
@@ -340,6 +397,7 @@ pub fn router(setup: Setup) -> Router {
             guardrails,
             metrics: Arc::default(),
             readers: metrics,
+            passed,
         }));
     if open {
         router.layer(middleware::from_fn(local_only))
@@ -522,6 +580,21 @@ async fn answer(
             "a model name cannot hold control characters",
         ));
     }
+    // Before the cache, which a team shares.
+    let model = &incoming.request.model;
+    if !gateway.access.may_use(&who, model) {
+        return Err(Failure::new(
+            StatusCode::FORBIDDEN,
+            format!("this key may not use the model {model}"),
+        ));
+    }
+    // The provider would move to a model that is on no list, at a price nobody set.
+    if incoming.request.fallback.is_some() && (gateway.access.has_models(&who) || gateway.spend.budgeted(&who)) {
+        return Err(Failure::new(
+            StatusCode::BAD_REQUEST,
+            "fallbacks are not open to a key with a budget or a list of models",
+        ));
+    }
     if incoming.stream && gateway.guardrails.iter().any(|guardrail| guardrail.checks_replies()) {
         return Err(Failure::new(
             StatusCode::BAD_REQUEST,
@@ -545,7 +618,7 @@ async fn answer(
     // Built first: until the provider names its model, a stream repeats the one asked for.
     let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
     let mut call = Call::start(&headers, &incoming.request, incoming.stream);
-    let (answer, model) = attempt(&gateway, &who, codec.as_ref(), &incoming, &mut call)
+    let (answer, model, hold) = attempt(&gateway, &who, codec.as_ref(), &incoming, &mut call)
         .await
         .inspect_err(|failure| call.failed(failure.status.as_str()))?;
     timer.stream = incoming.stream;
@@ -556,6 +629,7 @@ async fn answer(
         who: who.clone(),
         model,
         call,
+        _hold: hold,
     };
     match (answer, encoder) {
         (Answer::Stream(first, events), Some(encoder)) => {
@@ -606,6 +680,8 @@ struct Meter {
     model: String,
     /// Its span, which ends with the meter.
     call: Call,
+    /// Given back once the cost has been counted.
+    _hold: Option<Hold>,
 }
 
 impl Meter {
@@ -691,7 +767,7 @@ async fn attempt(
     codec: &dyn ServerProtocol,
     incoming: &Incoming,
     call: &mut Call,
-) -> Result<(Answer, String), Failure> {
+) -> Result<(Answer, String, Option<Hold>), Failure> {
     let plan = gateway.routing.plan(&incoming.request.model);
     let (mut failed, mut refused) = (None, None);
     for (at, model) in plan.iter().enumerate() {
@@ -710,6 +786,21 @@ async fn attempt(
                 continue;
             }
         };
+        let hold = if gateway.spend.budgeted(who) {
+            let hold = gateway.spend.hold(who, model, expected(&request), SystemTime::now());
+            Some(hold.map_err(|refused| match refused {
+                Refused::Spent(period) => spent(period),
+                Refused::Held => Failure {
+                    retry_after: Some(1),
+                    ..Failure::new(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "requests in progress may use up the budget",
+                    )
+                },
+            })?)
+        } else {
+            None
+        };
         if let Ok(format) = gateway.client.protocol_of(model) {
             call.sent_to(model, format);
         }
@@ -720,7 +811,7 @@ async fn attempt(
             client.send(&request).await.map(|reply| Answer::Whole(Box::new(reply)))
         };
         let error = match answer {
-            Ok(answer) => return Ok((answer, model.clone())),
+            Ok(answer) => return Ok((answer, model.clone(), hold)),
             Err(error) => error,
         };
         // Another target may be able to express what this one cannot.
@@ -745,6 +836,27 @@ async fn attempt(
     Err(failed
         .or(refused)
         .unwrap_or_else(|| Failure::new(StatusCode::NOT_FOUND, "no target for this model")))
+}
+
+/// A guess at what a request will use, on the high side for text: a token is seldom under three
+/// bytes.
+fn expected(request: &Request) -> Usage {
+    let (mut bytes, mut attachments) = (request.system.as_ref().map_or(0, String::len), 0);
+    for tool in &request.tools {
+        bytes += tool.name.len() + tool.description.len() + tool.parameters.to_string().len();
+    }
+    for part in request.messages.iter().flat_map(|message| &message.content) {
+        match part {
+            Part::Text(text) => bytes += text.len(),
+            Part::ToolCall { name, arguments, .. } => bytes += name.len() + arguments.len(),
+            Part::ToolResult { content, .. } => bytes += content.len(),
+            _ => attachments += 1,
+        }
+    }
+    let mut usage = Usage::default();
+    usage.input_tokens = bytes.div_ceil(3) as u64 + attachments * ATTACHMENT;
+    usage.output_tokens = request.max_output_tokens.map_or(UNSTATED_OUTPUT, u64::from);
+    usage
 }
 
 /// Starts a stream. With `wait`, also reads its first event: once a piece has gone out to the
@@ -801,6 +913,24 @@ fn addressed(
     let mut request = incoming.request.clone();
     model.clone_into(&mut request.model);
     if spoken == codec.format() {
+        let provider = model.split_once(':').map_or(model, |(provider, _)| provider);
+        let passed = gateway.passed.get(provider).map_or(&[][..], Vec::as_slice);
+        let refused: Vec<&str> = incoming
+            .untranslated
+            .iter()
+            .filter(|(field, value)| {
+                // Asking for nothing to be kept is harmless too.
+                let harmless = HARMLESS.contains(&field.as_str()) || (*field == "store" && **value == false);
+                !harmless && !passed.contains(field)
+            })
+            .map(|(field, _)| field.as_str())
+            .collect();
+        if !refused.is_empty() {
+            return Err(Failure::new(
+                StatusCode::BAD_REQUEST,
+                format!("not allowed by the gateway's config: {}", refused.join(", ")),
+            ));
+        }
         request.extra = incoming.untranslated.clone();
         request.extra.extend(incoming.verbatim.clone());
     } else if !incoming.untranslated.is_empty() {

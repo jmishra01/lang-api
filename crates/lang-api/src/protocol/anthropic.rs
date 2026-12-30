@@ -167,6 +167,7 @@ impl Protocol for Anthropic {
         let usage = &body["usage"];
         let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
         let cached = tokens("cache_read_input_tokens");
+        let written = tokens("cache_creation_input_tokens");
         Ok(Response {
             id: string(&body, "id")?,
             model: string(&body, "model")?,
@@ -180,9 +181,13 @@ impl Protocol for Anthropic {
             },
             finish,
             usage: Usage {
-                input_tokens: tokens("input_tokens") + tokens("cache_creation_input_tokens") + cached,
+                input_tokens: tokens("input_tokens") + written + cached,
                 output_tokens: tokens("output_tokens"),
                 cached_input_tokens: cached,
+                cache_write_tokens: written,
+                cache_write_hour_tokens: usage["cache_creation"]["ephemeral_1h_input_tokens"]
+                    .as_u64()
+                    .unwrap_or(0),
             },
             rate_limit: RateLimit::default(),
             raw: body,
