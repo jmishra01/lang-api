@@ -33,6 +33,7 @@
   that can change or reject a call before it runs.
 - A `serde` feature that saves messages and usage, and agent sessions that can be resumed and are summarized when
   they grow long.
+- An `mcp` feature of `lang-api-agent`: tools from Model Context Protocol servers.
   `Replay::protocol` is now a `Cow<'static, str>`.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.

@@ -60,6 +60,32 @@ wording, attached files and images are lost, and the session holds only the summ
 add when resuming is kept as it is. Asking for the summary counts towards the token and cost
 limits, not the steps.
 
+## MCP servers
+
+With the `mcp` feature, the tools of a [Model Context Protocol](https://modelcontextprotocol.io)
+server can be used like your own. `McpServer::spawn` starts a server program and talks to it over
+its input and output, and `McpServer::connect` uses a stream that is already open:
+
+```rust,ignore
+let mut command = tokio::process::Command::new("my-mcp-server");
+command.env_clear();
+let files = McpServer::spawn(command).await?;
+
+let agent = Agent::new(client)
+    .mcp_with_approval(&files.prefix("files_"))
+    .hook(approve);
+```
+
+A server you did not write is someone else's code. It runs with your rights, and it gets your
+environment, API keys included, unless you clear it. Its tool descriptions and results go to the
+model, so they can try to steer it: add such tools with `mcp_with_approval`. `prefix` keeps two
+servers' tools of the same name apart.
+
+Only tools are used, not resources or prompts, and only the tools the server had when it was
+connected. Text comes through; images and audio are named to the model but not passed on. A call
+that never returns holds the run, as any tool would. Servers over HTTP are not supported yet, nor
+is serving your own tools over MCP.
+
 ## Tools
 
 A tool that returns an error, a call for a tool that is not there and arguments that are not JSON
@@ -90,5 +116,5 @@ the hook changes arguments, the conversation still shows the model's.
 
 ## What is not here yet
 
-Streaming, MCP and subagents. See the
+Streaming, serving tools over MCP and subagents. See the
 [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
