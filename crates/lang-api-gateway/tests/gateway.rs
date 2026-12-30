@@ -605,3 +605,73 @@ async fn guardrails_see_a_call_before_and_after() {
     let requests = requests.join().unwrap();
     assert!(requests[0].contains("my key is [redacted]") && !requests[0].contains(&key));
 }
+
+#[tokio::test]
+async fn metrics_say_what_happened_to_those_allowed_to_ask() {
+    let (provider, requests) = serve_each(vec![
+        ("529 Overloaded", "", r#"{"error":"busy"}"#),
+        ("200 OK", "", CHAT_REPLY),
+        ("200 OK", "", CHAT_STREAM),
+    ]);
+    let client = Client::new()
+        .provider_at("chat", OpenAiChat::default(), "secret", &provider)
+        .max_retries(0);
+    let mut setup = Setup::new(client);
+    setup.access.allow("ops", "o");
+    setup.access.allow("ci", "c");
+    let price = Price {
+        input: 0.0,
+        output: 1e6,
+        cached_input: None,
+    };
+    setup.spend = Spend::new([("chat:m".to_owned(), price)].into(), [].into(), None);
+    setup.metrics = Some(vec!["ops".to_owned()]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, lang_api_gateway::router(setup)).await.unwrap() });
+    let send = async |body: &Value| {
+        let request = reqwest::Client::new().post(format!("{url}/v1/chat/completions"));
+        let reply = request.bearer_auth("c").json(body).send().await.unwrap();
+        let status = reply.status().as_u16();
+        reply.text().await.unwrap();
+        status
+    };
+    let read = async |key: &str| {
+        let request = reqwest::Client::new().get(format!("{url}/metrics")).bearer_auth(key);
+        request.send().await.unwrap()
+    };
+    let mut streamed = ask("chat:m");
+    streamed["stream"] = json!(true);
+
+    let sent = (
+        send(&ask("chat:m")).await,
+        send(&ask("chat:m")).await,
+        send(&streamed).await,
+    );
+    let refused = (read("wrong").await.status().as_u16(), read("c").await.status().as_u16());
+    let text = read("o").await.text().await.unwrap();
+
+    assert_eq!((sent, refused), ((529, 200, 200), (401, 403)));
+    for line in [
+        r#"lang_api_gateway_requests_total{key="ci",team="",status="200"} 2"#,
+        r#"lang_api_gateway_requests_total{key="ci",team="",status="529"} 1"#,
+        r#"lang_api_gateway_provider_failures_total{provider="chat",kind="529"} 1"#,
+        r#"lang_api_gateway_tokens_total{model="chat:m",key="ci",team="",type="input"} 2"#,
+        r#"lang_api_gateway_cost_usd_total{model="chat:m",key="ci",team=""} 1"#,
+        r#"lang_api_gateway_reply_duration_seconds_count{model="chat:m",stream="false"} 1"#,
+        r#"lang_api_gateway_reply_duration_seconds_count{model="chat:m",stream="true"} 1"#,
+    ] {
+        assert!(text.contains(line), "{line} is not in:\n{text}");
+    }
+    requests.join().unwrap();
+}
+
+#[tokio::test]
+async fn metrics_are_not_served_unless_set() {
+    let url = gateway("http://127.0.0.1:9", None).await;
+    let url = url.trim_end_matches("/v1");
+
+    let reply = reqwest::get(format!("{url}/metrics")).await.unwrap();
+
+    assert_eq!(reply.status(), 404);
+}

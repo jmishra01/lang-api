@@ -165,6 +165,32 @@ changed.
 A program that builds its own gateway can add checks of its own, before and after each call, with
 the `Guardrail` trait. One that reads replies turns streaming off, since it needs them whole.
 
+### Metrics
+
+To serve counts in Prometheus's format at `GET /metrics`:
+
+```toml
+[metrics]
+keys = ["prometheus"]  # optional: the only keys that may read them
+```
+
+With gateway keys set, reading needs one, sent as any request sends it. Without `keys`, every
+caller can read them, and they name each key and team with what it used and spent. Reading does
+not count toward rate limits.
+
+| Metric (`lang_api_gateway_…`) | Labels |
+|---|---|
+| `requests_total` | `key`, `team`, `status` |
+| `reply_duration_seconds` (histogram, for requests a provider answered) | `model`, `stream` |
+| `tokens_total` | `model`, `key`, `team`, `type` |
+| `cost_usd_total` (models with a price) | `model`, `key`, `team` |
+| `cache_hits_total` | `key`, `team` |
+| `provider_failures_total` | `provider`, `kind` |
+
+A request with a wrong key, or over a rate limit or budget, is counted without `key` and `team`.
+A stream that fails partway counts as status 200 and as a provider failure. Counts start again
+with the gateway.
+
 ### When a target fails
 
 The next target of a name is tried when one is rate limited, returns a server error or no usable

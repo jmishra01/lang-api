@@ -27,6 +27,7 @@
 - Model prices in the gateway's file, with costs counted per key and team, and daily or monthly budgets.
 - An optional response cache in the gateway for repeated requests.
 - Guardrail hooks before and after a call in the gateway, with optional redaction of secrets.
+- A Prometheus `/metrics` endpoint in the gateway, off unless the config file sets it.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.

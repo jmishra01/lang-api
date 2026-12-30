@@ -47,6 +47,9 @@ fn providers_and_aliases_are_read() {
         [cache]
         ttl_seconds = 60
 
+        [metrics]
+        keys = ["ci"]
+
         [guardrails]
         redact_secrets = true
 
@@ -58,6 +61,7 @@ fn providers_and_aliases_are_read() {
     .unwrap();
     assert!(setup.cache.is_on());
     assert_eq!(setup.guardrails.len(), 1);
+    assert_eq!(setup.metrics, Some(vec!["ci".to_owned()]));
     let (client, routing, access, spend) = (setup.client, setup.routing, setup.access, setup.spend);
 
     assert_eq!(client.protocol_of("work:m").unwrap(), "anthropic-messages");
@@ -101,6 +105,9 @@ fn mistakes_are_reported() {
 
     let cache = format!("{provider}key_env = \"KEY\"\n[cache]\n");
     assert!(error(&format!("{cache}ttl_seconds = 0")).contains("above 0"));
+
+    let scrape = format!("{provider}key_env = \"KEY\"\n[metrics]\nkeys = [\"nobody\"]");
+    assert!(error(&scrape).contains("no key"));
 
     // A key written into the file is refused without being repeated.
     let leaked = error(&format!("{provider}api_key = \"sk-very-secret\""));
