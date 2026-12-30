@@ -34,12 +34,13 @@ use std::pin::Pin;
 
 use lang_api::{Client, FinishReason, Message, Part, Request, Response, Role, Tool, Usage};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// What a tool gives back: text for the model, whether it worked or not.
 pub type ToolResult = Result<String, String>;
 
 type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+type Run<'a> = Pin<Box<dyn Future<Output = Result<Outcome, Box<Error>>> + Send + 'a>>;
 type Handler = dyn Fn(Value) -> Boxed<ToolResult> + Send + Sync;
 type Hook = dyn Fn(ToolCall) -> Boxed<Decision> + Send + Sync;
 
@@ -66,8 +67,62 @@ pub enum Decision {
 
 struct Entry {
     tool: Tool,
-    run: Box<Handler>,
+    kind: Kind,
     needs_approval: bool,
+}
+
+/// What a call of a tool does.
+enum Kind {
+    Function(Box<Handler>),
+    Subagent(Box<Member>),
+    Handoff(Box<Member>),
+}
+
+/// Another agent, and the model, system prompt and settings it is asked with.
+struct Member {
+    agent: Agent,
+    request: Request,
+}
+
+/// What a run may use, counted from the start of its session.
+#[derive(Clone, Copy)]
+struct Bounds {
+    steps: u32,
+    tokens: Option<u64>,
+    cost: Option<f64>,
+    price: Option<Price>,
+}
+
+impl Bounds {
+    /// The limit the session has reached, if it has reached one.
+    fn reached(&self, session: &Session) -> Option<Stop> {
+        if session.steps >= self.steps {
+            Some(Stop::StepLimit)
+        } else if self.tokens.is_some_and(|limit| tokens(session.usage) >= limit) {
+            Some(Stop::TokenLimit)
+        } else if self.cost.is_some_and(|limit| session.cost >= limit) {
+            Some(Stop::CostLimit)
+        } else {
+            None
+        }
+    }
+
+    /// The bounds of a new session of `agent`, which may use no more than what `session` has left.
+    fn for_subagent(&self, session: &Session, agent: &Agent) -> Bounds {
+        let own = agent.bounds();
+        let tokens_left = self.tokens.map(|limit| limit.saturating_sub(tokens(session.usage)));
+        let cost_left = self.cost.map(|limit| (limit - session.cost).max(0.0));
+        Bounds {
+            steps: own.steps.min(self.steps.saturating_sub(session.steps)),
+            tokens: own.tokens.into_iter().chain(tokens_left).min(),
+            cost: own.cost.into_iter().chain(cost_left).reduce(f64::min),
+            price: own.price.or(self.price),
+        }
+    }
+}
+
+fn tokens(usage: Usage) -> u64 {
+    usage.input_tokens.saturating_add(usage.output_tokens)
 }
 
 /// Dollars per million tokens of the model in use.
@@ -112,7 +167,7 @@ pub enum Stop {
 pub struct Session {
     /// Every tool call in it has a result.
     pub messages: Vec<Message>,
-    /// The total of all steps.
+    /// The total of all steps, subagents' included.
     pub usage: Usage,
     /// How many times the model was asked to go on; summaries are not counted.
     pub steps: u32,
@@ -120,6 +175,13 @@ pub struct Session {
     /// [compaction](Agent::compact_at) goes by.
     #[serde(default)]
     pub context_tokens: u64,
+    /// Dollars of the steps that had a price.
+    #[serde(default)]
+    pub cost: f64,
+    /// The names of the [handoffs](Agent::handoff) taken, in order. They lead to the agent that
+    /// goes on with the session.
+    #[serde(default)]
+    pub handoffs: Vec<String>,
 }
 
 /// A run that ended.
@@ -213,11 +275,77 @@ impl Agent {
         F: Fn(Value) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ToolResult> + Send + 'static,
     {
+        let run = Box::new(move |arguments| -> Boxed<ToolResult> { Box::pin(run(arguments)) });
         self.tools.push(Entry {
             tool,
-            run: Box::new(move |arguments| Box::pin(run(arguments))),
+            kind: Kind::Function(run),
             needs_approval,
         });
+        self
+    }
+
+    /// Adds another agent as a tool that is given a task. It works on it with its own tools, in a
+    /// conversation of its own, and its answer is the tool's result.
+    ///
+    /// It is asked with `request`, which gives its model and system prompt; the task follows the
+    /// request's messages. What it uses counts towards this agent's limits, and it may use no more
+    /// than they leave. Without a price of its own it is charged at this agent's. Without a
+    /// [hook](Agent::hook) of its own, this agent's sees its calls.
+    pub fn subagent(
+        mut self,
+        name: impl Into<String>,
+        description: impl Into<String>,
+        agent: Agent,
+        request: Request,
+    ) -> Self {
+        let parameters = json!({
+            "type": "object",
+            "properties": { "task": { "type": "string", "description": "What to do, with all it needs to know" } },
+            "required": ["task"],
+        });
+        let tool = Tool {
+            name: name.into(),
+            description: description.into(),
+            parameters,
+        };
+        self.tools.push(Entry {
+            tool,
+            kind: Kind::Subagent(Box::new(Member { agent, request })),
+            needs_approval: false,
+        });
+        self
+    }
+
+    /// Adds a tool that passes the conversation to another agent, which goes on with it and
+    /// answers in this one's place.
+    ///
+    /// From then on the model, system prompt, settings and tools are that agent's; messages in
+    /// `request` are not used. The limits stay those of the agent that was run, not the other's.
+    /// Data kept for replaying earlier replies, such as thinking, is dropped, as it is tied to the
+    /// system prompt and tools it was made with.
+    pub fn handoff(
+        mut self,
+        name: impl Into<String>,
+        description: impl Into<String>,
+        agent: Agent,
+        request: Request,
+    ) -> Self {
+        let tool = Tool {
+            name: name.into(),
+            description: description.into(),
+            parameters: json!({ "type": "object", "properties": {} }),
+        };
+        self.tools.push(Entry {
+            tool,
+            kind: Kind::Handoff(Box::new(Member { agent, request })),
+            needs_approval: false,
+        });
+        self
+    }
+
+    /// What the model asked costs, to report the cost and to charge a subagent or handoff at.
+    pub fn price(mut self, price: Price) -> Self {
+        self.price = Some(price);
         self
     }
 
@@ -280,108 +408,186 @@ impl Agent {
 
     /// Goes on with a session. The request's messages follow the session's, and its other fields,
     /// such as the model and the system prompt, are used as given: a session does not keep them.
+    /// A session that was handed off goes on with the agent it was handed to, and that agent's
+    /// request.
     ///
     /// The limits count the whole session, so one that has reached a limit is returned without
     /// asking the model; raise the limit to go on.
     ///
     /// # Errors
     ///
-    /// As [`Agent::run`].
-    pub async fn resume(&self, mut session: Session, mut request: Request) -> Result<Outcome, Box<Error>> {
-        request.tools.extend(self.tools.iter().map(|entry| entry.tool.clone()));
-        // What is new is not summarized with what was there.
-        let new = std::mem::take(&mut request.messages);
-        request.messages = std::mem::take(&mut session.messages);
-        let mut failed = None;
-        if self.is_full(&session) && self.limit(&session).is_none() {
-            failed = self.compact(&mut request, &mut session).await.err();
+    /// As [`Agent::run`], and if the session was handed off in a way this agent does not have.
+    pub async fn resume(&self, session: Session, request: Request) -> Result<Outcome, Box<Error>> {
+        self.drive(session, request, self.bounds(), self.hook.as_deref()).await
+    }
+
+    fn bounds(&self) -> Bounds {
+        Bounds {
+            steps: self.max_steps.max(1),
+            tokens: self.max_tokens,
+            cost: self.max_cost,
+            price: self.price,
         }
-        request.messages.extend(new);
-        if let Some(source) = failed {
-            session.messages = request.messages;
-            return Err(Box::new(Error { source, session }));
-        }
-        let cost = |usage| self.price.map(|price| price.of(usage));
-        if let Some(stop) = self.limit(&session) {
-            let cost = cost(session.usage);
-            session.messages = request.messages;
-            return Ok(Outcome {
-                stop,
-                response: None,
-                session,
-                cost,
-            });
-        }
-        loop {
-            let response = match self.client.send(&request).await {
-                Ok(response) => response,
-                Err(source) => {
-                    session.messages = request.messages;
+    }
+
+    /// The loop. It is boxed, as a subagent runs it from inside it.
+    fn drive<'a>(
+        &'a self,
+        mut session: Session,
+        mut request: Request,
+        mut bounds: Bounds,
+        mut hook: Option<&'a Hook>,
+    ) -> Run<'a> {
+        Box::pin(async move {
+            // What is new is not summarized with what was there.
+            let new = std::mem::take(&mut request.messages);
+            let mut messages = std::mem::take(&mut session.messages);
+
+            let mut agent = self;
+            let mut settings = None;
+            let mut by = None;
+            for name in &session.handoffs {
+                let Some((tool, member)) = agent.handed_to(name) else {
+                    let reason = format!("the session was handed off to {name:?}, which is not here");
+                    messages.extend(new);
+                    session.messages = messages;
+                    let source = lang_api::Error::Unsupported(reason);
                     return Err(Box::new(Error { source, session }));
-                }
-            };
-            session.steps += 1;
-            add(&mut session.usage, response.usage);
-            session.context_tokens = response.usage.input_tokens.saturating_add(response.usage.output_tokens);
-            request.messages.push(response.message.clone());
-
-            let calls: Vec<(&str, &str, &str)> = response
-                .message
-                .content
-                .iter()
-                .filter_map(|part| match part {
-                    Part::ToolCall { id, name, arguments } => Some((id.as_str(), name.as_str(), arguments.as_str())),
-                    _ => None,
-                })
-                .collect();
-            // A reply that was cut off or declined can hold calls that are not whole.
-            let unfinished = matches!(response.finish, FinishReason::Length | FinishReason::Refusal);
-            let stop = if calls.is_empty() || unfinished {
-                Some(Stop::Answered(response.finish.clone()))
-            } else {
-                self.limit(&session)
-            };
-
-            let mut results = Vec::with_capacity(calls.len());
-            for (id, name, arguments) in calls {
-                let result = match stop {
-                    None => self.call(id, name, arguments).await,
-                    Some(_) => Err("not run: the run had ended".to_owned()),
                 };
-                let is_error = result.is_err();
-                // Not every provider has a field that says a call failed.
-                let content = result.unwrap_or_else(|error| format!("Error: {error}"));
-                results.push(Part::ToolResult {
-                    call_id: id.to_owned(),
-                    content,
-                    is_error,
-                });
+                agent = &member.agent;
+                settings = Some(&member.request);
+                by = Some(tool);
+                hook = agent.hook.as_deref().or(hook);
+                bounds.price = agent.price.or(bounds.price);
             }
-            if !results.is_empty() {
-                request.messages.push(Message::new(Role::User, results));
+            let mut request = agent.request(settings.cloned().unwrap_or(request), messages);
+            keep_a_tool(&mut request, by);
+
+            let mut failed = None;
+            if agent.is_full(&session) && bounds.reached(&session).is_none() {
+                failed = agent.compact(&mut request, &mut session, bounds.price).await.err();
             }
-            let stop = match stop {
-                None if self.is_full(&session) => {
-                    if let Err(source) = self.compact(&mut request, &mut session).await {
-                        session.messages = request.messages;
-                        return Err(Box::new(Error { source, session }));
-                    }
-                    // The summary may have used up what was left.
-                    self.limit(&session)
-                }
-                stop => stop,
-            };
-            if let Some(stop) = stop {
-                let cost = cost(session.usage);
+            request.messages.extend(new);
+            if let Some(source) = failed {
+                session.messages = request.messages;
+                return Err(Box::new(Error { source, session }));
+            }
+            // A cost is only whole if the agent that was run has a price.
+            let cost = |session: &Session| self.price.map(|_| session.cost);
+            if let Some(stop) = bounds.reached(&session) {
+                let cost = cost(&session);
                 session.messages = request.messages;
                 return Ok(Outcome {
                     stop,
-                    response: Some(response),
+                    response: None,
                     session,
                     cost,
                 });
             }
-        }
+            loop {
+                let response = match agent.client.send(&request).await {
+                    Ok(response) => response,
+                    Err(source) => {
+                        session.messages = request.messages;
+                        return Err(Box::new(Error { source, session }));
+                    }
+                };
+                session.steps += 1;
+                charge(&mut session, response.usage, bounds.price);
+                session.context_tokens = tokens(response.usage);
+                request.messages.push(response.message.clone());
+
+                let calls: Vec<(&str, &str, &str)> = response
+                    .message
+                    .content
+                    .iter()
+                    .filter_map(|part| match part {
+                        Part::ToolCall { id, name, arguments } => {
+                            Some((id.as_str(), name.as_str(), arguments.as_str()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                // A reply that was cut off or declined can hold calls that are not whole.
+                let unfinished = matches!(response.finish, FinishReason::Length | FinishReason::Refusal);
+                let stop = if calls.is_empty() || unfinished {
+                    Some(Stop::Answered(response.finish.clone()))
+                } else {
+                    bounds.reached(&session)
+                };
+
+                let mut results = Vec::with_capacity(calls.len());
+                let mut next = None;
+                for (id, name, arguments) in calls {
+                    let result = match stop {
+                        None => match agent.call(id, name, arguments, &mut session, bounds, hook).await {
+                            Called::Done(result) => result,
+                            Called::Handoff(member) if next.is_none() => {
+                                next = Some((name.to_owned(), member));
+                                Ok("the conversation was handed off".to_owned())
+                            }
+                            Called::Handoff(_) => Err("the conversation was already handed off".to_owned()),
+                        },
+                        Some(_) => Err("not run: the run had ended".to_owned()),
+                    };
+                    let is_error = result.is_err();
+                    // Not every provider has a field that says a call failed.
+                    let content = result.unwrap_or_else(|error| format!("Error: {error}"));
+                    results.push(Part::ToolResult {
+                        call_id: id.to_owned(),
+                        content,
+                        is_error,
+                    });
+                }
+                if !results.is_empty() {
+                    request.messages.push(Message::new(Role::User, results));
+                }
+                if let Some((name, member)) = next {
+                    let mut messages = std::mem::take(&mut request.messages);
+                    messages.iter_mut().for_each(|message| message.replay = None);
+                    let by = agent.handed_to(&name).map(|(tool, _)| tool);
+                    agent = &member.agent;
+                    hook = agent.hook.as_deref().or(hook);
+                    bounds.price = agent.price.or(bounds.price);
+                    request = agent.request(member.request.clone(), messages);
+                    keep_a_tool(&mut request, by);
+                    session.handoffs.push(name);
+                }
+                // A subagent may have used up what was left.
+                let mut stop = stop.or_else(|| bounds.reached(&session));
+                if stop.is_none() && agent.is_full(&session) {
+                    if let Err(source) = agent.compact(&mut request, &mut session, bounds.price).await {
+                        session.messages = request.messages;
+                        return Err(Box::new(Error { source, session }));
+                    }
+                    stop = bounds.reached(&session);
+                }
+                if let Some(stop) = stop {
+                    let cost = cost(&session);
+                    session.messages = request.messages;
+                    return Ok(Outcome {
+                        stop,
+                        response: Some(response),
+                        session,
+                        cost,
+                    });
+                }
+            }
+        })
+    }
+
+    /// A request to ask this agent with: `settings`, with `messages` and the agent's tools.
+    fn request(&self, mut settings: Request, messages: Vec<Message>) -> Request {
+        settings.messages = messages;
+        settings.tools.extend(self.tools.iter().map(|entry| entry.tool.clone()));
+        settings
+    }
+
+    fn handed_to(&self, name: &str) -> Option<(&Tool, &Member)> {
+        self.tools.iter().find_map(|entry| match &entry.kind {
+            Kind::Handoff(member) if entry.tool.name == name => Some((&entry.tool, member.as_ref())),
+            _ => None,
+        })
     }
 
     fn is_full(&self, session: &Session) -> bool {
@@ -390,7 +596,12 @@ impl Agent {
     }
 
     /// Replaces the request's messages with a summary of them.
-    async fn compact(&self, request: &mut Request, session: &mut Session) -> Result<(), lang_api::Error> {
+    async fn compact(
+        &self,
+        request: &mut Request,
+        session: &mut Session,
+        price: Option<Price>,
+    ) -> Result<(), lang_api::Error> {
         let mut ask = request.clone();
         ask.schema = None;
         match ask.messages.last_mut() {
@@ -398,7 +609,7 @@ impl Agent {
             _ => ask.messages.push(Message::user(SUMMARIZE)),
         }
         let response = self.client.send(&ask).await?;
-        add(&mut session.usage, response.usage);
+        charge(session, response.usage, price);
         let summary = response.text();
         if response.finish == FinishReason::Stop && !summary.trim().is_empty() {
             let text = format!("A summary of the conversation so far. Go on from it.\n\n{summary}");
@@ -408,51 +619,105 @@ impl Agent {
         Ok(())
     }
 
-    /// The limit the session has reached, if it has reached one.
-    fn limit(&self, session: &Session) -> Option<Stop> {
-        let usage = session.usage;
-        let tokens = usage.input_tokens.saturating_add(usage.output_tokens);
-        let cost = self.price.map(|price| price.of(usage));
-        if session.steps >= self.max_steps.max(1) {
-            Some(Stop::StepLimit)
-        } else if self.max_tokens.is_some_and(|limit| tokens >= limit) {
-            Some(Stop::TokenLimit)
-        } else if self.max_cost.zip(cost).is_some_and(|(limit, cost)| cost >= limit) {
-            Some(Stop::CostLimit)
-        } else {
-            None
-        }
-    }
-
-    async fn call(&self, id: &str, name: &str, arguments: &str) -> ToolResult {
+    async fn call<'a>(
+        &'a self,
+        id: &str,
+        name: &str,
+        arguments: &str,
+        session: &mut Session,
+        bounds: Bounds,
+        hook: Option<&'a Hook>,
+    ) -> Called<'a> {
         let Some(entry) = self.tools.iter().find(|entry| entry.tool.name == name) else {
-            return Err(format!("there is no tool {name:?}"));
+            return Called::Done(Err(format!("there is no tool {name:?}")));
         };
+        let arguments = match entry.approve(id, arguments, hook).await {
+            Ok(arguments) => arguments,
+            Err(error) => return Called::Done(Err(error)),
+        };
+        Called::Done(match &entry.kind {
+            Kind::Function(run) => run(arguments).await,
+            Kind::Subagent(member) => member.work(&arguments, session, bounds, hook).await,
+            Kind::Handoff(member) => return Called::Handoff(member),
+        })
+    }
+}
+
+/// What came of a call.
+enum Called<'a> {
+    Done(ToolResult),
+    Handoff(&'a Member),
+}
+
+impl Entry {
+    /// The arguments to go on with, if the call may go on.
+    async fn approve(&self, id: &str, arguments: &str, hook: Option<&Hook>) -> Result<Value, String> {
         // Some providers send nothing for a tool without arguments.
         let arguments = if arguments.trim().is_empty() { "{}" } else { arguments };
         let arguments: Value =
             serde_json::from_str(arguments).map_err(|error| format!("the arguments are not JSON: {error}"))?;
-        let arguments = match &self.hook {
-            Some(hook) => {
-                let call = ToolCall {
-                    id: id.to_owned(),
-                    name: name.to_owned(),
-                    arguments: arguments.clone(),
-                    needs_approval: entry.needs_approval,
-                };
-                match hook(call).await {
-                    Decision::Allow => arguments,
-                    Decision::Change(changed) => changed,
-                    Decision::Reject(why) => return Err(format!("the call was rejected: {why}")),
-                }
-            }
-            None if entry.needs_approval => {
+        let Some(hook) = hook else {
+            if self.needs_approval {
                 return Err("the call was rejected: there is no one to approve it".to_owned());
             }
-            None => arguments,
+            return Ok(arguments);
         };
-        (entry.run)(arguments).await
+        let call = ToolCall {
+            id: id.to_owned(),
+            name: self.tool.name.clone(),
+            arguments: arguments.clone(),
+            needs_approval: self.needs_approval,
+        };
+        match hook(call).await {
+            Decision::Allow => Ok(arguments),
+            Decision::Change(changed) => Ok(changed),
+            Decision::Reject(why) => Err(format!("the call was rejected: {why}")),
+        }
     }
+}
+
+impl Member {
+    /// Runs the agent on a task, and adds what it used to the session that gave it.
+    async fn work(&self, arguments: &Value, session: &mut Session, bounds: Bounds, hook: Option<&Hook>) -> ToolResult {
+        let Some(task) = arguments["task"].as_str() else {
+            return Err("a task is needed, as text".to_owned());
+        };
+        let mut request = self.request.clone();
+        request.messages.push(Message::user(task));
+        let bounds = bounds.for_subagent(session, &self.agent);
+        let hook = self.agent.hook.as_deref().or(hook);
+        let run = self.agent.drive(Session::default(), request, bounds, hook).await;
+        let used = match &run {
+            Ok(outcome) => &outcome.session,
+            Err(error) => &error.session,
+        };
+        session.steps += used.steps;
+        session.cost += used.cost;
+        add(&mut session.usage, used.usage);
+        match run {
+            Ok(outcome) if outcome.stop == Stop::Answered(FinishReason::Stop) => Ok(outcome.text()),
+            Ok(outcome) => Err(format!(
+                "the subagent did not finish ({:?}) {}",
+                outcome.stop,
+                outcome.text()
+            )),
+            Err(error) => Err(format!("the subagent failed: {error}")),
+        }
+    }
+}
+
+/// Some providers refuse a conversation that holds tool calls if no tool is defined, so an agent
+/// without tools is given the one it was handed the conversation by. It cannot run it.
+fn keep_a_tool(request: &mut Request, handed_by: Option<&Tool>) {
+    if request.tools.is_empty() {
+        request.tools.extend(handed_by.cloned());
+    }
+}
+
+/// Counts a reply's usage, and its cost if there is a price.
+fn charge(session: &mut Session, usage: Usage, price: Option<Price>) {
+    add(&mut session.usage, usage);
+    session.cost += price.map_or(0.0, |price| price.of(usage));
 }
 
 fn add(total: &mut Usage, step: Usage) {

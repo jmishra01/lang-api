@@ -36,6 +36,7 @@
 - An `mcp` feature of `lang-api-agent`: tools from Model Context Protocol servers, and serving
   your own to MCP clients.
   `Replay::protocol` is now a `Cow<'static, str>`.
+- Subagents and handoffs in `lang-api-agent`, with limits over the whole tree.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.

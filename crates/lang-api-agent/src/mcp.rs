@@ -16,7 +16,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::Command;
 
-use crate::{Agent, ToolResult};
+use crate::{Agent, Called, Kind, Session, ToolResult};
 
 /// A connection to an MCP server, and the tools it had when it was made. It stays open as long as
 /// this or an agent with its tools is alive.
@@ -130,12 +130,14 @@ impl Agent {
     }
 
     /// Serves the agent's tools to an MCP client over a stream, until the client leaves. No model
-    /// is asked, so the limits of a run do not apply. The hook sees each call, and a tool that
-    /// needs approval is refused without one. Calls can run at the same time.
+    /// is asked for this agent, so the limits of a run do not apply, except that each call of a
+    /// subagent keeps within them. The hook sees each call, and a tool that needs approval is
+    /// refused without one. Calls can run at the same time.
     ///
     /// # Errors
     ///
-    /// A tool's parameters are not a JSON object, or the client did not speak MCP.
+    /// A tool's parameters are not a JSON object, the agent has a handoff, or the client did not
+    /// speak MCP.
     pub async fn serve_mcp_on<R, W>(self, read: R, write: W) -> Result<(), McpError>
     where
         R: AsyncRead + Send + Unpin + 'static,
@@ -146,6 +148,11 @@ impl Agent {
             .iter()
             .map(|entry| served(&entry.tool))
             .collect::<Result<Vec<_>, _>>()?;
+        if self.tools.iter().any(|entry| matches!(entry.kind, Kind::Handoff(_))) {
+            return Err(McpError(
+                "a handoff cannot be served: there is no conversation to pass on".into(),
+            ));
+        }
         let server = Served { agent: self, tools };
         let running = server
             .serve((read, write))
@@ -249,7 +256,21 @@ impl ServerHandler for Served {
             return Err(ErrorData::invalid_params(format!("there is no tool {name:?}"), None));
         }
         let arguments = Value::Object(request.arguments.unwrap_or_default()).to_string();
-        let result = match self.agent.call(&context.id.to_string(), &name, &arguments).await {
+        // Each call has the agent's limits to itself, for a subagent to work within.
+        let id = context.id.to_string();
+        let mut session = Session::default();
+        let called = self.agent.call(
+            &id,
+            &name,
+            &arguments,
+            &mut session,
+            self.agent.bounds(),
+            self.agent.hook.as_deref(),
+        );
+        let Called::Done(result) = called.await else {
+            return Err(ErrorData::invalid_params("a handoff cannot be served", None));
+        };
+        let result = match result {
             Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
         };
