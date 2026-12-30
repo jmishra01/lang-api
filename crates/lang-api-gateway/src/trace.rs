@@ -100,6 +100,7 @@ mod on {
                 FinishReason::ToolCalls => "tool_call".to_owned(),
                 FinishReason::Refusal => "content_filter".to_owned(),
                 FinishReason::Other(other) => other.clone(),
+                _ => "unknown".to_owned(),
             };
             let tokens = |count| i64::try_from(count).unwrap_or(i64::MAX);
             self.finish(finish);

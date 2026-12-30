@@ -12,15 +12,15 @@ pub fn text(model: &str) -> Request {
 pub fn tool(model: &str) -> Request {
     let mut request = Request::new(model)
         .user("What is the weather in Pune? Use the tool.")
-        .tool(Tool {
-            name: "weather".into(),
-            description: "Current weather in a city".into(),
-            parameters: json!({
+        .tool(Tool::new(
+            "weather",
+            "Current weather in a city",
+            json!({
                 "type": "object",
                 "properties": { "city": { "type": "string" } },
                 "required": ["city"]
             }),
-        });
+        ));
     request.max_output_tokens = Some(1000);
     request
 }

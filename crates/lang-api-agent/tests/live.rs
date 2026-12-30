@@ -28,15 +28,15 @@ fn agent() -> Agent {
 
 /// An agent with a tool that knows the one thing the tests ask for.
 fn clerk() -> Agent {
-    let tool = Tool {
-        name: "order_code".into(),
-        description: "The code of an order".into(),
-        parameters: json!({
+    let tool = Tool::new(
+        "order_code",
+        "The code of an order",
+        json!({
             "type": "object",
             "properties": { "order": { "type": "string" } },
             "required": ["order"]
         }),
-    };
+    );
     agent().tool(tool, async |_| Ok("The code is 7413.".into()))
 }
 

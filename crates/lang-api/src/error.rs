@@ -3,6 +3,7 @@ use std::fmt;
 use crate::RateLimit;
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The model string is not `provider:model`.
     InvalidModel(String),
@@ -11,7 +12,7 @@ pub enum Error {
     /// The provider cannot express something in the request.
     Unsupported(String),
     /// The request could not be sent or the body was not JSON.
-    Http(reqwest::Error),
+    Http(HttpError),
     /// The provider reported a failure.
     Api {
         status: u16,
@@ -53,8 +54,37 @@ impl std::error::Error for Error {
     }
 }
 
-impl From<reqwest::Error> for Error {
-    fn from(error: reqwest::Error) -> Self {
-        Self::Http(error)
+impl Error {
+    pub(crate) fn http(error: reqwest::Error) -> Self {
+        Self::Http(HttpError(error))
+    }
+}
+
+/// A failure of the connection to a provider. It hides which HTTP library is in use, so that
+/// upgrading it breaks nothing.
+#[derive(Debug)]
+pub struct HttpError(reqwest::Error);
+
+impl HttpError {
+    /// The provider took too long to answer.
+    pub fn is_timeout(&self) -> bool {
+        self.0.is_timeout()
+    }
+
+    /// No connection could be made.
+    pub fn is_connect(&self) -> bool {
+        self.0.is_connect()
+    }
+}
+
+impl fmt::Display for HttpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for HttpError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
     }
 }

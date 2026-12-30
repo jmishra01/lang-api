@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 - unreleased
+
+Changes that let the libraries grow without breaking users again.
+
+### Breaking changes
+
+- The public enums, apart from `Role`, are `#[non_exhaustive]`: a `match` on them needs a `_` arm.
+- The public structs are `#[non_exhaustive]`, so struct literals no longer compile. Use the constructors and
+  builders, such as `Tool::new` and `Price::new`, or set fields on a value.
+- `Error::Http` holds `HttpError` instead of `reqwest::Error`, and `Error` no longer converts from `reqwest::Error`.
+- `Client::list_models` is renamed to `list_models_raw`.
+- `lang_api::debug::to_curl` is removed.
+
+### Added
+
+- `Request::max_output_tokens`, `Request::temperature` and `Request::extra`.
+- `Tool::new`, `Replay::new`, `Response::new`, `Incoming::new` and the agent's `Price::new`.
+
 ## 0.2.0 - 2026-12-30
 
 One API for OpenAI, Anthropic and Gemini, with a gateway and an agent library.

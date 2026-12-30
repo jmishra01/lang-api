@@ -37,7 +37,7 @@ async fn error_status_keeps_the_body() {
     let (url, server) = serve("401 Unauthorized", r#"{"error":"bad key"}"#);
     let client = Client::new().provider_at("openai", OpenAi, "test-key", url);
 
-    let error = client.list_models("openai").await.unwrap_err();
+    let error = client.list_models_raw("openai").await.unwrap_err();
 
     assert!(matches!(error, Error::Api { status: 401, ref body, .. } if body.contains("bad key")));
     server.join().unwrap();

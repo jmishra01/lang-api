@@ -138,11 +138,7 @@ done
 
 /// Serves an agent with an `add` tool, and one that needs approval, to a client in this process.
 async fn served(hooked: bool) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
-    let tool = |name: &str| lang_api::Tool {
-        name: name.into(),
-        description: "Says what it got".into(),
-        parameters: json!({ "type": "object" }),
-    };
+    let tool = |name: &str| lang_api::Tool::new(name, "Says what it got", json!({ "type": "object" }));
     let echo = async |arguments: serde_json::Value| Ok(arguments.to_string());
     let mut agent = Agent::new(Client::new())
         .tool(tool("echo"), echo)

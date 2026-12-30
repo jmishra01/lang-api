@@ -74,7 +74,7 @@ impl EventStream {
                 }
                 continue;
             }
-            match self.response.chunk().await? {
+            match self.response.chunk().await.map_err(Error::http)? {
                 Some(bytes) => self.sse.feed(&bytes),
                 None => return Err(Error::Decode("stream ended before the reply was complete".to_owned())),
             }

@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 /// A request that any provider can be asked to serve.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Request {
     /// `provider:model`, for example `openai:gpt-4o-mini`.
     pub model: String,
@@ -57,6 +58,22 @@ impl Request {
         self
     }
 
+    pub fn max_output_tokens(mut self, tokens: u32) -> Self {
+        self.max_output_tokens = Some(tokens);
+        self
+    }
+
+    pub fn temperature(mut self, temperature: f32) -> Self {
+        self.temperature = Some(temperature);
+        self
+    }
+
+    /// Sets one of the [`Request::extra`] fields.
+    pub fn extra(mut self, field: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.extra.insert(field.into(), value.into());
+        self
+    }
+
     pub fn effort(mut self, effort: Effort) -> Self {
         self.effort = Some(effort);
         self
@@ -89,6 +106,7 @@ impl Request {
 /// [`Error::Unsupported`](crate::Error::Unsupported); one that the model does not take is an
 /// error from the API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Effort {
     /// No reasoning. Gemini cannot express this.
     Off,
@@ -106,6 +124,7 @@ pub enum Effort {
 /// errors such as rate limits. Which models take it, and which may stand in for which, is up to
 /// the provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Fallback {
     /// The provider picks, by why the request was declined.
     Default,
@@ -118,6 +137,7 @@ pub enum Fallback {
 ///
 /// Providers only cache prompts above a minimum length, some thousands of tokens or fewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cache {
     /// Do not write to the cache. OpenAI cannot express this. Gemini may still read from it.
     Off,
@@ -138,6 +158,7 @@ pub enum Role {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Message {
     pub role: Role,
     pub content: Vec<Part>,
@@ -178,6 +199,7 @@ impl Message {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Replay {
     /// [`Protocol::name`](crate::protocol::Protocol::name) of the protocol that produced the items.
     pub protocol: Cow<'static, str>,
@@ -187,6 +209,7 @@ pub struct Replay {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Part {
     Text(String),
     ToolCall {
@@ -216,6 +239,7 @@ pub enum Part {
 #[derive(Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Source {
     /// The content itself. It is sent with the request, again on every turn.
     Bytes {
@@ -231,6 +255,15 @@ pub enum Source {
         /// Only Gemini takes this; the others work it out from the reply to the fetch.
         media_type: Option<String>,
     },
+}
+
+impl Replay {
+    pub fn new(protocol: impl Into<Cow<'static, str>>, items: Vec<Value>) -> Self {
+        Self {
+            protocol: protocol.into(),
+            items,
+        }
+    }
 }
 
 impl Source {
@@ -269,6 +302,7 @@ impl fmt::Debug for Source {
 
 /// A function the model may call.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Tool {
     pub name: String,
     pub description: String,
@@ -277,6 +311,7 @@ pub struct Tool {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Response {
     pub id: String,
     /// The model that answered, as the provider names it.
@@ -290,7 +325,31 @@ pub struct Response {
     pub raw: Value,
 }
 
+impl Tool {
+    /// `parameters` is the JSON Schema of the arguments.
+    pub fn new(name: impl Into<String>, description: impl Into<String>, parameters: Value) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            parameters,
+        }
+    }
+}
+
 impl Response {
+    /// A reply with no usage, rate limit or raw body, for a protocol to fill in.
+    pub fn new(id: impl Into<String>, model: impl Into<String>, message: Message, finish: FinishReason) -> Self {
+        Self {
+            id: id.into(),
+            model: model.into(),
+            message,
+            finish,
+            usage: Usage::default(),
+            rate_limit: RateLimit::default(),
+            raw: Value::Null,
+        }
+    }
+
     /// All text parts joined.
     pub fn text(&self) -> String {
         self.message
@@ -305,6 +364,7 @@ impl Response {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FinishReason {
     Stop,
     /// Output or context limit reached.
@@ -316,6 +376,7 @@ pub enum FinishReason {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Usage {
     /// All input tokens, cached ones included.
     pub input_tokens: u64,
@@ -325,6 +386,7 @@ pub struct Usage {
 
 /// Limits reported in a reply's headers. A field is `None` if the provider did not send it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RateLimit {
     pub requests_limit: Option<u64>,
     pub requests_remaining: Option<u64>,

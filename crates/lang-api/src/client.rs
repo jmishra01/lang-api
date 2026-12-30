@@ -157,7 +157,7 @@ impl Client {
         let body = provider.protocol.encode(model, request)?;
         let request = self.post(provider, &body).timeout(self.timeout);
         let (reply, rate_limit) = self.call(provider, request).await?;
-        let mut response = provider.protocol.decode(reply.json().await?)?;
+        let mut response = provider.protocol.decode(reply.json().await.map_err(Error::http)?)?;
         response.rate_limit = rate_limit;
         Ok(response)
     }
@@ -194,11 +194,11 @@ impl Client {
     }
 
     /// `GET /models` on one provider, returned as received.
-    pub async fn list_models(&self, provider: &str) -> Result<Value, Error> {
+    pub async fn list_models_raw(&self, provider: &str) -> Result<Value, Error> {
         let provider = self.get(provider)?;
         let url = format!("{}/models", provider.base_url);
         let (reply, _) = self.call(provider, self.http.get(url).timeout(self.timeout)).await?;
-        Ok(reply.json().await?)
+        reply.json().await.map_err(Error::http)
     }
 
     fn get(&self, name: &str) -> Result<&Provider, Error> {
@@ -241,7 +241,7 @@ impl Client {
                 }
                 Err(error) => {
                     let wait = error.is_connect().then(|| retry::delay(attempt, None)).flatten();
-                    (error.into(), wait)
+                    (Error::http(error), wait)
                 }
             };
             let (Some(next), Some(wait)) = (next, wait) else {

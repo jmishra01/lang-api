@@ -6,11 +6,8 @@
 //! use lang_api_agent::Agent;
 //! use serde_json::json;
 //!
-//! let weather = Tool {
-//!     name: "weather".into(),
-//!     description: "The weather in a city".into(),
-//!     parameters: json!({ "type": "object", "properties": { "city": { "type": "string" } } }),
-//! };
+//! let parameters = json!({ "type": "object", "properties": { "city": { "type": "string" } } });
+//! let weather = Tool::new("weather", "The weather in a city", parameters);
 //! let agent = Agent::new(Client::from_env())
 //!     .tool(weather, async |arguments| Ok(format!("Sunny in {}", arguments["city"])))
 //!     .max_steps(5);
@@ -46,6 +43,7 @@ type Hook = dyn Fn(ToolCall) -> Boxed<Decision> + Send + Sync;
 
 /// A call that is about to run, as the hook sees it.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -56,6 +54,7 @@ pub struct ToolCall {
 
 /// What to do with a call.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Decision {
     /// Run it as the model asked.
     Allow,
@@ -127,6 +126,7 @@ fn tokens(usage: Usage) -> u64 {
 
 /// Dollars per million tokens of the model in use.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct Price {
     pub input: f64,
     pub output: f64,
@@ -135,6 +135,15 @@ pub struct Price {
 }
 
 impl Price {
+    /// Cached input costs the same as other input unless [`Price::cached_input`] is set.
+    pub fn new(input: f64, output: f64) -> Self {
+        Self {
+            input,
+            output,
+            cached_input: None,
+        }
+    }
+
     fn of(&self, usage: Usage) -> f64 {
         let cached = usage.cached_input_tokens.min(usage.input_tokens);
         let millionths = (usage.input_tokens - cached) as f64 * self.input
@@ -151,6 +160,7 @@ const SUMMARIZE: &str = "This conversation is about to be replaced by a summary 
 
 /// Why a run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Stop {
     /// The model stopped calling tools. The reason says whether it finished, was cut off or
     /// declined.
@@ -164,6 +174,7 @@ pub enum Stop {
 /// A conversation and what it has used, which can be saved, as JSON for example, and gone on
 /// with by [`Agent::resume`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Session {
     /// Every tool call in it has a result.
     pub messages: Vec<Message>,
@@ -186,6 +197,7 @@ pub struct Session {
 
 /// A run that ended.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Outcome {
     pub stop: Stop,
     /// The last reply. There is none when a session had already reached a limit.
@@ -206,6 +218,7 @@ impl Outcome {
 /// A call to the model that failed, with what had happened until then. Tools that already ran
 /// are in the session.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Error {
     pub source: lang_api::Error,
     pub session: Session,
@@ -303,11 +316,7 @@ impl Agent {
             "properties": { "task": { "type": "string", "description": "What to do, with all it needs to know" } },
             "required": ["task"],
         });
-        let tool = Tool {
-            name: name.into(),
-            description: description.into(),
-            parameters,
-        };
+        let tool = Tool::new(name, description, parameters);
         self.tools.push(Entry {
             tool,
             kind: Kind::Subagent(Box::new(Member { agent, request })),
@@ -330,11 +339,7 @@ impl Agent {
         agent: Agent,
         request: Request,
     ) -> Self {
-        let tool = Tool {
-            name: name.into(),
-            description: description.into(),
-            parameters: json!({ "type": "object", "properties": {} }),
-        };
+        let tool = Tool::new(name, description, json!({ "type": "object", "properties": {} }));
         self.tools.push(Entry {
             tool,
             kind: Kind::Handoff(Box::new(Member { agent, request })),
