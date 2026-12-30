@@ -102,6 +102,11 @@ in the other, to accept requests in the OpenAI Chat Completions, Anthropic Messa
 [`lang-api-agent`](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-agent/README.md) runs the tools a model calls until it answers,
 within limits on steps, tokens and cost.
 
+## Versions
+
+Patch releases break nothing; a minor release may, before 1.0. See the
+[versioning policy](https://github.com/jmishra01/lang-api/blob/main/VERSIONING.md).
+
 ## License
 
 MIT
