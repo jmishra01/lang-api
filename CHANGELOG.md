@@ -23,6 +23,7 @@
 - The gateway reads providers and model aliases from the file `LANG_API_GATEWAY_CONFIG` names.
 - A `Dockerfile` for the gateway, published as an image for each version tag.
 - A model name in the gateway's file can have several targets, with fallback, weights and a cooldown.
+- Gateway keys for callers and teams, with limits on requests per minute.
 - Providers with an empty API key send no `Authorization` header.
 - Streaming through `Client::stream`; `lang-api prompt` prints text as it arrives.
 - Failed requests are retried twice with backoff, honoring `retry-after`; set with `Client::max_retries`.

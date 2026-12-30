@@ -5,6 +5,7 @@ mod server;
 
 use lang_api::Client;
 use lang_api::protocol::{Anthropic, OpenAiChat};
+use lang_api_gateway::access::{Access, Caller};
 use lang_api_gateway::routing::{Routing, Target};
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -30,7 +31,11 @@ async fn gateway(provider: &str, key: Option<&str>) -> String {
             .into(),
             Duration::from_secs(60),
         ),
-        key.map(str::to_owned),
+        key.map_or_else(Access::default, |key| {
+            let mut access = Access::default();
+            access.allow("test", key);
+            access
+        }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -347,4 +352,38 @@ async fn a_target_that_cannot_express_the_request_is_skipped() {
 
     assert_eq!(status, 200);
     assert!(requests.join().unwrap()[0].starts_with("POST /v1/chat/completions"));
+}
+
+#[tokio::test]
+async fn a_key_over_its_limit_is_told_to_wait() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY)]);
+    let client = Client::new().provider_at("chat", OpenAiChat::default(), "secret", &provider);
+    let caller = Caller {
+        name: "ci".into(),
+        secret: "k".into(),
+        team: None,
+        requests_per_minute: Some(1),
+    };
+    let router = lang_api_gateway::router(client, Routing::default(), Access::new(vec![caller], [].into()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let request = || {
+        reqwest::Client::new()
+            .post(&url)
+            .header("x-api-key", "k")
+            .json(&ask("chat:m"))
+    };
+
+    let first = request().send().await.unwrap();
+    let second = request().send().await.unwrap();
+
+    assert_eq!(
+        (first.status(), second.status().as_u16()),
+        (reqwest::StatusCode::OK, 429)
+    );
+    assert_eq!(second.headers()["retry-after"], "60");
+    assert_eq!(json_of(second).await["error"]["type"], "rate_limit_error");
+    // The one turned away never reached the provider.
+    assert_eq!(requests.join().unwrap().len(), 1);
 }

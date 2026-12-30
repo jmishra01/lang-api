@@ -1,4 +1,4 @@
-//! The file that names the gateway's providers and models. Keys stay in the environment.
+//! The file that names the gateway's providers, models and callers. Keys stay in the environment.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -7,6 +7,7 @@ use lang_api::Client;
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat};
 use serde::Deserialize;
 
+use crate::access::{Access, Caller};
 use crate::routing::{COOLDOWN, Routing, Target};
 
 #[derive(Deserialize)]
@@ -17,6 +18,25 @@ struct File {
     models: BTreeMap<String, Model>,
     #[serde(default)]
     routing: Settings,
+    #[serde(default)]
+    keys: BTreeMap<String, Key>,
+    #[serde(default)]
+    teams: BTreeMap<String, Team>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Key {
+    /// The environment variable that holds the key.
+    key_env: String,
+    team: Option<String>,
+    requests_per_minute: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Team {
+    requests_per_minute: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -68,12 +88,12 @@ enum Api {
     Gemini,
 }
 
-/// The providers and model names that a TOML file sets. `env` reads an environment variable.
+/// The providers, model names and gateway keys that a TOML file sets. `env` reads an environment variable.
 ///
 /// # Errors
 ///
 /// A message saying what is wrong with the file, or which variable it names is not set.
-pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client, Routing), String> {
+pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client, Routing, Access), String> {
     // The message alone: the full error quotes the line, which may hold a key put there by mistake.
     let file: File = toml::from_str(text).map_err(|error| {
         let line = error
@@ -129,7 +149,48 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<(Client,
         models.insert(name, targets);
     }
     let cooldown = file.routing.cooldown_seconds.map_or(COOLDOWN, Duration::from_secs);
-    Ok((client, Routing::new(models, cooldown)))
+    let access = access(file.keys, file.teams, env)?;
+    Ok((client, Routing::new(models, cooldown), access))
+}
+
+fn access(
+    keys: BTreeMap<String, Key>,
+    teams: BTreeMap<String, Team>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Access, String> {
+    let mut limits = HashMap::new();
+    for (name, team) in &teams {
+        match team.requests_per_minute {
+            Some(0) => return Err(format!("team {name:?}: requests_per_minute must be above 0")),
+            Some(limit) => _ = limits.insert(name.clone(), limit),
+            None => {}
+        }
+    }
+    let mut callers: Vec<Caller> = Vec::new();
+    for (name, key) in keys {
+        if key.requests_per_minute == Some(0) {
+            return Err(format!("key {name:?}: requests_per_minute must be above 0"));
+        }
+        if let Some(team) = &key.team
+            && !teams.contains_key(team)
+        {
+            return Err(format!("key {name:?}: there is no team {team:?}"));
+        }
+        let variable = &key.key_env;
+        let secret = env(variable)
+            .filter(|secret| !secret.is_empty())
+            .ok_or_else(|| format!("key {name:?} needs {variable}, which is not set"))?;
+        if let Some(other) = callers.iter().find(|other| other.secret == secret) {
+            return Err(format!("keys {:?} and {name:?} are the same", other.name));
+        }
+        callers.push(Caller {
+            name,
+            secret,
+            team: key.team,
+            requests_per_minute: key.requests_per_minute,
+        });
+    }
+    Ok(Access::new(callers, limits))
 }
 
 fn target(entry: Entry) -> Target {

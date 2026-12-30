@@ -1,18 +1,19 @@
 //! An HTTP server that accepts OpenAI Chat Completions, Anthropic Messages and Gemini
 //! `generateContent` requests and sends each to the provider named in its `provider:model` string.
 
+pub mod access;
 pub mod config;
 pub mod routing;
 
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -21,6 +22,7 @@ use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAiChat, Serve
 use lang_api::{Client, Error, Event, EventStream, Request};
 use serde_json::{Value, json};
 
+use crate::access::{Access, Refusal};
 use crate::routing::Routing;
 
 /// Room for the images and files a request can carry.
@@ -157,23 +159,27 @@ struct Gateway {
     /// The same without retries, for a target that has another waiting behind it.
     once: Client,
     routing: Routing,
-    key: Option<String>,
+    access: Access,
 }
 
 impl Gateway {
-    /// Whether the request carries the gateway's key, as either format sends one.
-    fn allows(&self, headers: &HeaderMap) -> bool {
-        let Some(key) = &self.key else {
-            return true;
-        };
-        let value = |name| headers.get(name).and_then(|value| value.to_str().ok());
-        let bearer = value(header::AUTHORIZATION).and_then(|value| value.strip_prefix("Bearer "));
-        let own = |name| headers.get(name).and_then(|value| value.to_str().ok());
-        let given = bearer.or_else(|| own("x-api-key")).or_else(|| own("x-goog-api-key"));
-        // Every byte is compared, so the time taken does not tell how much of a guess was right.
-        given.is_some_and(|given| {
-            given.len() == key.len() && given.bytes().zip(key.bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
-        })
+    /// Checks the request's key, as any of the formats sends one, and counts the request.
+    fn admit(&self, headers: &HeaderMap) -> Result<(), Failure> {
+        let value = |name| headers.get(name).and_then(|value: &HeaderValue| value.to_str().ok());
+        let bearer = value(header::AUTHORIZATION.as_str()).and_then(|value| value.strip_prefix("Bearer "));
+        let given = bearer
+            .or_else(|| value("x-api-key"))
+            .or_else(|| value("x-goog-api-key"));
+        self.access
+            .admit(given, Instant::now())
+            .map_err(|refusal| match refusal {
+                Refusal::Unknown => Failure::new(StatusCode::UNAUTHORIZED, "missing or wrong API key"),
+                Refusal::Limited(wait) => Failure {
+                    // Rounded up, so that a client that waits as told is let in.
+                    retry_after: Some(wait.as_secs() + u64::from(wait.subsec_nanos() > 0)),
+                    ..Failure::new(StatusCode::TOO_MANY_REQUESTS, "too many requests for this key")
+                },
+            })
     }
 }
 
@@ -182,9 +188,10 @@ impl Gateway {
 /// providers of `client`. A name that `routing` knows goes to its targets: the next is tried
 /// when one is rate limited, fails or cannot be reached.
 ///
-/// With a `key`, a request must carry it as a bearer token, in `x-api-key` or in `x-goog-api-key`. Without one, anyone
-/// who can reach the server can spend on the providers.
-pub fn router(client: Client, routing: Routing, key: Option<String>) -> Router {
+/// Unless `access` is open, a request must carry one of its keys as a bearer token, in `x-api-key`
+/// or in `x-goog-api-key`, and is held to that key's limits. When it is open, anyone who can reach
+/// the server can spend on the providers.
+pub fn router(client: Client, routing: Routing, access: Access) -> Router {
     Router::new()
         .route(
             "/v1/chat/completions",
@@ -202,7 +209,7 @@ pub fn router(client: Client, routing: Routing, key: Option<String>) -> Router {
             once: client.clone().max_retries(0),
             client,
             routing,
-            key,
+            access,
         }))
 }
 
@@ -260,9 +267,7 @@ async fn serve(
     headers: &HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, Failure> {
-    if !gateway.allows(headers) {
-        return Err(Failure::new(StatusCode::UNAUTHORIZED, "missing or wrong API key"));
-    }
+    gateway.admit(headers)?;
     // A web page cannot send this type to another origin without permission.
     let json_type = headers
         .get(header::CONTENT_TYPE)
