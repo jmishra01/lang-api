@@ -86,6 +86,24 @@ impl Access {
         self.callers.is_empty()
     }
 
+    /// The name of the key that `given` is, without counting a request.
+    pub fn name_of(&self, given: Option<&str>) -> Option<&str> {
+        self.caller(given).map(|caller| caller.name.as_str())
+    }
+
+    fn caller(&self, given: Option<&str>) -> Option<&Caller> {
+        let given = given?;
+        // Every key and every byte is compared, so the time taken does not tell how much of a
+        // guess was right.
+        self.callers.iter().fold(None, |found, caller| {
+            if same(&caller.secret, given) {
+                Some(caller)
+            } else {
+                found
+            }
+        })
+    }
+
     /// Takes a request that carries `given` as its key, and counts it against the limits of that
     /// key and of its team. A request that one of them turns away counts against neither.
     ///
@@ -96,18 +114,7 @@ impl Access {
         if self.is_open() {
             return Ok(Who::default());
         }
-        let caller = given.and_then(|given| {
-            // Every key and every byte is compared, so the time taken does not tell how much of a
-            // guess was right.
-            self.callers.iter().fold(None, |found, caller| {
-                if same(&caller.secret, given) {
-                    Some(caller)
-                } else {
-                    found
-                }
-            })
-        });
-        let caller = caller.ok_or(Refusal::Unknown)?;
+        let caller = self.caller(given).ok_or(Refusal::Unknown)?;
 
         let own = caller
             .requests_per_minute

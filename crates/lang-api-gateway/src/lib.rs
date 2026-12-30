@@ -5,6 +5,7 @@ pub mod access;
 pub mod cache;
 pub mod config;
 pub mod guard;
+pub mod metrics;
 pub mod routing;
 pub mod spend;
 
@@ -19,7 +20,7 @@ use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use futures_util::stream;
 use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAiChat, ServerProtocol, StreamEncoder};
 use lang_api::{Client, Error, Event, EventStream, Request, Usage};
@@ -28,6 +29,7 @@ use serde_json::{Value, json};
 use crate::access::{Access, Refusal, Who};
 use crate::cache::Cache;
 use crate::guard::Guardrail;
+use crate::metrics::{Metrics, Timer};
 use crate::routing::Routing;
 use crate::spend::{Period, Spend};
 
@@ -169,11 +171,14 @@ struct Gateway {
     spend: Arc<Spend>,
     cache: Cache,
     guardrails: Vec<Box<dyn Guardrail>>,
+    metrics: Arc<Metrics>,
+    /// Set when `/metrics` is served: the keys that may read it, or any key if empty.
+    readers: Option<Vec<String>>,
 }
 
 /// What a gateway is made of. [`Setup::new`] takes anyone, knows no shorter names, sets no
-/// prices, keeps no replies
-/// and checks nothing.
+/// prices, keeps no replies,
+/// checks nothing and does not serve its metrics.
 pub struct Setup {
     pub client: Client,
     pub routing: Routing,
@@ -182,6 +187,9 @@ pub struct Setup {
     pub cache: Cache,
     /// Each sees a call in turn.
     pub guardrails: Vec<Box<dyn Guardrail>>,
+    /// To serve `/metrics`, the names of the keys that may read it; any key may if there are
+    /// none.
+    pub metrics: Option<Vec<String>>,
 }
 
 impl Setup {
@@ -193,22 +201,44 @@ impl Setup {
             spend: Spend::default(),
             cache: Cache::default(),
             guardrails: Vec::new(),
+            metrics: None,
         }
     }
+}
+
+/// The key a request carries, as any of the formats sends one.
+fn given_key(headers: &HeaderMap) -> Option<&str> {
+    let value = |name| headers.get(name).and_then(|value: &HeaderValue| value.to_str().ok());
+    let bearer = value(header::AUTHORIZATION.as_str()).and_then(|value| value.strip_prefix("Bearer "));
+    bearer
+        .or_else(|| value("x-api-key"))
+        .or_else(|| value("x-goog-api-key"))
+}
+
+/// `GET /metrics`. Reading it does not count toward a limit.
+async fn read_metrics(State(gateway): State<Arc<Gateway>>, headers: HeaderMap) -> Response {
+    let Some(readers) = &gateway.readers else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !gateway.access.is_open() {
+        let Some(name) = gateway.access.name_of(given_key(&headers)) else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        if !readers.is_empty() && !readers.iter().any(|reader| reader == name) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
+    let kind = [(header::CONTENT_TYPE, "text/plain; version=0.0.4")];
+    (kind, gateway.metrics.render()).into_response()
 }
 
 impl Gateway {
     /// Checks the request's key, as any of the formats sends one, counts the request and looks
     /// at the caller's budgets.
     fn admit(&self, headers: &HeaderMap) -> Result<Who, Failure> {
-        let value = |name| headers.get(name).and_then(|value: &HeaderValue| value.to_str().ok());
-        let bearer = value(header::AUTHORIZATION.as_str()).and_then(|value| value.strip_prefix("Bearer "));
-        let given = bearer
-            .or_else(|| value("x-api-key"))
-            .or_else(|| value("x-goog-api-key"));
         let who = self
             .access
-            .admit(given, Instant::now())
+            .admit(given_key(headers), Instant::now())
             .map_err(|refusal| match refusal {
                 Refusal::Unknown => Failure::new(StatusCode::UNAUTHORIZED, "missing or wrong API key"),
                 Refusal::Limited(wait) => Failure {
@@ -252,6 +282,7 @@ pub fn router(setup: Setup) -> Router {
         spend,
         cache,
         guardrails,
+        metrics,
     } = setup;
     Router::new()
         .route(
@@ -265,6 +296,7 @@ pub fn router(setup: Setup) -> Router {
         // A wildcard, since model names may hold slashes.
         .route("/v1/models/{*target}", post(gemini))
         .route("/v1beta/models/{*target}", post(gemini))
+        .route("/metrics", get(read_metrics))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(Arc::new(Gateway {
             once: client.clone().max_retries(0),
@@ -274,6 +306,8 @@ pub fn router(setup: Setup) -> Router {
             spend: Arc::new(spend),
             cache,
             guardrails,
+            metrics: Arc::default(),
+            readers: metrics,
         }))
 }
 
@@ -319,12 +353,18 @@ async fn handle(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
+    let timer = Timer::start(gateway.metrics.clone());
+    let metrics = gateway.metrics.clone();
     let who = match gateway.admit(&headers) {
         Ok(who) => who,
-        Err(failure) => return failure.respond(format),
+        Err(failure) => {
+            metrics.request(&Who::default(), failure.status.as_u16());
+            return failure.respond(format);
+        }
     };
     let budgeted = gateway.spend.budgeted(&who);
-    let work = serve(format, target, gateway, who, headers, body);
+    let caller = who.clone();
+    let work = serve(format, target, gateway, who, headers, body, timer);
     let result = if budgeted {
         // Carried through even if the client goes away, so that what is billed is counted.
         tokio::spawn(work).await.unwrap_or_else(|_| {
@@ -336,7 +376,9 @@ async fn handle(
     } else {
         work.await
     };
-    result.unwrap_or_else(|failure| failure.respond(format))
+    let response = result.unwrap_or_else(|failure| failure.respond(format));
+    metrics.request(&caller, response.status().as_u16());
+    response
 }
 
 async fn serve(
@@ -346,6 +388,7 @@ async fn serve(
     who: Who,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
+    mut timer: Timer,
 ) -> Result<Response, Failure> {
     // A web page cannot send this type to another origin without permission.
     let json_type = headers
@@ -399,13 +442,17 @@ async fn serve(
         && let Some(reply) = gateway.cache.get(asked, Instant::now())
     {
         eprintln!("cache hit key={}", who.key.as_deref().unwrap_or("-"));
+        gateway.metrics.cache_hit(&who);
         return Ok(whole(reply.to_string(), "hit"));
     }
 
     // Built first: until the provider names its model, a stream repeats the one asked for.
     let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
     let (answer, model) = attempt(&gateway, &who, codec.as_ref(), &incoming).await?;
+    timer.stream = incoming.stream;
+    timer.model = Some(model.clone());
     let meter = Meter {
+        metrics: gateway.metrics.clone(),
         spend: gateway.spend.clone(),
         who: who.clone(),
         model,
@@ -415,6 +462,7 @@ async fn serve(
             let mut events = Metered {
                 events: Some(events),
                 meter: Some(meter),
+                timer: Some(timer),
             };
             if let Some(first) = &first {
                 events.observe(first);
@@ -452,6 +500,7 @@ fn whole(body: String, cache: &'static str) -> Response {
 
 /// Where the cost of one request goes.
 struct Meter {
+    metrics: Arc<Metrics>,
     spend: Arc<Spend>,
     who: Who,
     model: String,
@@ -459,7 +508,8 @@ struct Meter {
 
 impl Meter {
     fn record(self, usage: Usage) {
-        self.spend.record(&self.who, &self.model, usage, SystemTime::now());
+        let cost = self.spend.record(&self.who, &self.model, usage, SystemTime::now());
+        self.metrics.usage(&self.who, &self.model, usage, cost);
     }
 }
 
@@ -467,6 +517,8 @@ impl Meter {
 struct Metered {
     events: Option<Box<EventStream>>,
     meter: Option<Meter>,
+    /// Stops when the client's reply does, not when the provider's has been read.
+    timer: Option<Timer>,
 }
 
 impl Metered {
@@ -483,8 +535,14 @@ impl Metered {
             return Ok(None);
         };
         let next = events.next().await;
-        if let Ok(Some(event)) = &next {
-            self.observe(event);
+        match &next {
+            Ok(Some(event)) => self.observe(event),
+            Err(error) => {
+                if let Some(meter) = &self.meter {
+                    count_failure(&meter.metrics, &meter.model, error);
+                }
+            }
+            Ok(None) => {}
         }
         next
     }
@@ -494,6 +552,7 @@ impl Metered {
 /// from the provider for the sake of the count. Without a budget the request is dropped.
 impl Drop for Metered {
     fn drop(&mut self) {
+        drop(self.timer.take());
         let Some(meter) = self.meter.take() else {
             return;
         };
@@ -560,6 +619,7 @@ async fn attempt(
             refused.get_or_insert(Failure::provider(&error));
             continue;
         }
+        count_failure(&gateway.metrics, model, &error);
         let Some(asked) = passing(&error) else {
             return Err(Failure::provider(&error));
         };
@@ -584,6 +644,17 @@ async fn open(client: &Client, request: &Request, wait: bool) -> Result<Answer, 
     let mut events = client.stream(request).await?;
     let first = if wait { events.next().await? } else { None };
     Ok(Answer::Stream(first, Box::new(events)))
+}
+
+/// Counts a call that a provider did not answer well.
+fn count_failure(metrics: &Metrics, model: &str, error: &Error) {
+    // The provider's name, which the config sets: the model's could be anything a client sends.
+    let provider = model.split_once(':').map_or(model, |(provider, _)| provider);
+    match error {
+        Error::Api { status, .. } => metrics.failure(provider, &status.to_string()),
+        Error::Http(_) | Error::Decode(_) => metrics.failure(provider, "transport"),
+        _ => {}
+    }
 }
 
 /// Whether a failure is the target's and may pass, or is one another target would not share; the

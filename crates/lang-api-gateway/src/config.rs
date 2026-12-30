@@ -1,4 +1,4 @@
-//! The file that names the gateway's providers, models, callers, budgets, cache and guardrails. Keys stay in the environment.
+//! The file that names the gateway's providers, models, callers, budgets, cache, guardrails and metrics. Keys stay in the environment.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -36,6 +36,15 @@ struct File {
     cache: Option<Keep>,
     #[serde(default)]
     guardrails: Guards,
+    metrics: Option<Scrape>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scrape {
+    /// The names of the keys that may read them; any key may if there are none.
+    #[serde(default)]
+    keys: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -141,7 +150,7 @@ enum Api {
     Gemini,
 }
 
-/// The providers, model names, gateway keys and budgets, cache and guardrails that a TOML file sets. `env` reads an environment variable.
+/// The providers, model names, gateway keys and budgets, cache, guardrails and metrics that a TOML file sets. `env` reads an environment variable.
 ///
 /// # Errors
 ///
@@ -202,6 +211,12 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         models.insert(name, targets);
     }
     let cooldown = file.routing.cooldown_seconds.map_or(COOLDOWN, Duration::from_secs);
+    let metrics = file.metrics.map(|scrape| scrape.keys);
+    for name in metrics.iter().flatten() {
+        if !file.keys.contains_key(name) && name != "LANG_API_GATEWAY_KEY" {
+            return Err(format!("[metrics]: there is no key {name:?}"));
+        }
+    }
     let spend = spend(&client, file.prices, &file.keys, &file.teams, file.spend)?;
     let access = access(file.keys, file.teams, env)?;
     let cache = match file.cache {
@@ -226,6 +241,7 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         spend,
         cache,
         guardrails,
+        metrics,
     })
 }
 

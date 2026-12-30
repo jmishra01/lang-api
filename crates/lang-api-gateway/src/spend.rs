@@ -120,11 +120,11 @@ impl Spend {
         spent as f64 / DOLLAR
     }
 
-    /// Counts what a request used against the caller, and logs it. Nothing is logged when no
-    /// prices are set, and nothing is counted for a model without one.
-    pub fn record(&self, who: &Who, model: &str, usage: Usage, now: SystemTime) {
+    /// Counts what a request used against the caller, logs it and says what it cost in dollars.
+    /// Nothing is logged when no prices are set, and nothing is counted for a model without one.
+    pub fn record(&self, who: &Who, model: &str, usage: Usage, now: SystemTime) -> Option<f64> {
         if self.prices.is_empty() {
-            return;
+            return None;
         }
         let cost = self.prices.get(model).map(|price| {
             let cached = usage.cached_input_tokens.min(usage.input_tokens);
@@ -142,9 +142,7 @@ impl Spend {
             usage.output_tokens,
             cost.map_or_else(|| "unknown".to_owned(), |cost| format!("{:.6}", cost as f64 / DOLLAR)),
         );
-        let Some(cost) = cost else {
-            return;
-        };
+        let cost = cost?;
         let (day, month) = calendar(now);
         let mut totals = self.totals.lock().unwrap_or_else(PoisonError::into_inner);
         for owner in who.owners() {
@@ -161,6 +159,7 @@ impl Spend {
         if let Err(error) = self.save(&totals) {
             eprintln!("could not save what was spent: {error}");
         }
+        Some(cost as f64 / DOLLAR)
     }
 
     /// Written aside and moved into place, so that the file is never left half written.
