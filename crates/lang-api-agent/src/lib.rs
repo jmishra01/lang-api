@@ -22,6 +22,12 @@
 //! # }
 //! ```
 
+#[cfg(feature = "mcp")]
+mod mcp;
+
+#[cfg(feature = "mcp")]
+pub use mcp::{McpError, McpServer};
+
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
