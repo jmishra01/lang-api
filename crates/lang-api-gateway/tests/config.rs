@@ -15,7 +15,7 @@ fn error(text: &str) -> String {
 
 #[test]
 fn providers_and_aliases_are_read() {
-    let (client, routing, access, spend) = load(
+    let setup = load(
         r#"
         [providers.work]
         api = "anthropic"
@@ -44,12 +44,17 @@ fn providers_and_aliases_are_read() {
         input = 3.0
         output = 15.0
 
+        [cache]
+        ttl_seconds = 60
+
         [spend]
         file = "spend.json"
         "#,
         env,
     )
     .unwrap();
+    assert!(setup.cache.is_on());
+    let (client, routing, access, spend) = (setup.client, setup.routing, setup.access, setup.spend);
 
     assert_eq!(client.protocol_of("work:m").unwrap(), "anthropic-messages");
     assert_eq!(routing.targets("fast"), [Target::new("local:llama3.2:1b")]);
@@ -89,6 +94,9 @@ fn mistakes_are_reported() {
     assert!(error(&format!("{gated}budget = {{ usd = 0, per = \"day\" }}")).contains("above 0"));
     let price = format!("{provider}key_env = \"KEY\"\n[prices.\"a:m\"]\noutput = 1\n");
     assert!(error(&format!("{price}input = -1")).contains("below 0"));
+
+    let cache = format!("{provider}key_env = \"KEY\"\n[cache]\n");
+    assert!(error(&format!("{cache}ttl_seconds = 0")).contains("above 0"));
 
     // A key written into the file is refused without being repeated.
     let leaked = error(&format!("{provider}api_key = \"sk-very-secret\""));

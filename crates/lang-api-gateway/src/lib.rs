@@ -2,6 +2,7 @@
 //! `generateContent` requests and sends each to the provider named in its `provider:model` string.
 
 pub mod access;
+pub mod cache;
 pub mod config;
 pub mod routing;
 pub mod spend;
@@ -14,7 +15,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -24,6 +25,7 @@ use lang_api::{Client, Error, Event, EventStream, Request, Usage};
 use serde_json::{Value, json};
 
 use crate::access::{Access, Refusal, Who};
+use crate::cache::Cache;
 use crate::routing::Routing;
 use crate::spend::{Period, Spend};
 
@@ -163,6 +165,29 @@ struct Gateway {
     routing: Routing,
     access: Access,
     spend: Arc<Spend>,
+    cache: Cache,
+}
+
+/// What a gateway is made of. [`Setup::new`] takes anyone, knows no shorter names, sets no
+/// prices and keeps no replies.
+pub struct Setup {
+    pub client: Client,
+    pub routing: Routing,
+    pub access: Access,
+    pub spend: Spend,
+    pub cache: Cache,
+}
+
+impl Setup {
+    pub fn new(client: Client) -> Self {
+        Self {
+            client,
+            routing: Routing::default(),
+            access: Access::default(),
+            spend: Spend::default(),
+            cache: Cache::default(),
+        }
+    }
 }
 
 impl Gateway {
@@ -201,14 +226,25 @@ impl Gateway {
 
 /// `POST /v1/chat/completions`, `POST /v1/messages` and, under `/v1` and `/v1beta`,
 /// `POST models/{model}:generateContent` and `:streamGenerateContent?alt=sse`, served by the
-/// providers of `client`. A name that `routing` knows goes to its targets: the next is tried
+/// providers of the client. A name that the routing knows goes to its targets: the next is tried
 /// when one is rate limited, fails or cannot be reached.
 ///
-/// Unless `access` is open, a request must carry one of its keys as a bearer token, in `x-api-key`
+/// Unless the access is open, a request must carry one of its keys as a bearer token, in `x-api-key`
 /// or in `x-goog-api-key`, and is held to that key's limits. When it is open, anyone who can reach
-/// the server can spend on the providers. What each request costs is counted in `spend`, and a
-/// caller whose budget there is used up is turned away.
-pub fn router(client: Client, routing: Routing, access: Access, spend: Spend) -> Router {
+/// the server can spend on the providers. What each request costs is counted, and a caller whose
+/// budget is used up is turned away.
+///
+/// With a cache, a request that is not streamed and is the same as an earlier one of the same team,
+/// or of the same key without a team, gets the earlier reply. `cache-control: no-cache` asks the
+/// provider again.
+pub fn router(setup: Setup) -> Router {
+    let Setup {
+        client,
+        routing,
+        access,
+        spend,
+        cache,
+    } = setup;
     Router::new()
         .route(
             "/v1/chat/completions",
@@ -228,6 +264,7 @@ pub fn router(client: Client, routing: Routing, access: Access, spend: Spend) ->
             routing,
             access,
             spend: Arc::new(spend),
+            cache,
         }))
 }
 
@@ -320,11 +357,30 @@ async fn serve(
         fields.insert("model".to_owned(), json!(target.model));
     }
 
+    // The whole request and whose it is: only an identical one gets the same reply.
+    let asked = gateway.cache.is_on().then(|| {
+        let scope = who.team.as_ref().map_or(("key", &who.key), |_| ("team", &who.team));
+        json!([scope.0, scope.1, format as u8, body]).to_string()
+    });
+
     let codec = format.codec();
     let mut incoming = codec.decode_request(body).map_err(|error| Failure::request(&error))?;
     if let Some(target) = target {
         incoming.stream = target.stream;
     }
+    // Streams are neither kept nor answered from what is kept.
+    let asked = asked.filter(|_| !incoming.stream);
+    let fresh = headers
+        .get(header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.split(',').any(|part| part.trim() == "no-cache"));
+    if let Some(asked) = asked.as_deref().filter(|_| !fresh)
+        && let Some(reply) = gateway.cache.get(asked, Instant::now())
+    {
+        eprintln!("cache hit key={}", who.key.as_deref().unwrap_or("-"));
+        return Ok(whole(reply.to_string(), "hit"));
+    }
+
     // Built first: until the provider names its model, a stream repeats the one asked for.
     let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
     let (answer, model) = attempt(&gateway, &who, codec.as_ref(), &incoming).await?;
@@ -348,11 +404,24 @@ async fn serve(
             meter.record(reply.usage);
             let body = codec
                 .encode_response(&reply)
-                .map_err(|error| Failure::provider(&error))?;
-            Ok(([(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response())
+                .map_err(|error| Failure::provider(&error))?
+                .to_string();
+            if let Some(asked) = &asked {
+                gateway.cache.put(asked, &body, Instant::now());
+            }
+            Ok(whole(body, "miss"))
         }
         _ => unreachable!("a stream is answered with a stream"),
     }
+}
+
+/// A reply sent in one piece, saying whether it was kept from before.
+fn whole(body: String, cache: &'static str) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, "application/json"),
+        (HeaderName::from_static("x-lang-api-cache"), cache),
+    ];
+    (headers, body).into_response()
 }
 
 /// Where the cost of one request goes.

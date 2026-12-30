@@ -5,7 +5,9 @@ mod server;
 
 use lang_api::Client;
 use lang_api::protocol::{Anthropic, OpenAiChat};
+use lang_api_gateway::Setup;
 use lang_api_gateway::access::{Access, Caller, Owner};
+use lang_api_gateway::cache::Cache;
 use lang_api_gateway::routing::{Routing, Target};
 use lang_api_gateway::spend::{Budget, Period, Price, Spend};
 use reqwest::Response;
@@ -19,26 +21,22 @@ async fn gateway(provider: &str, key: Option<&str>) -> String {
         .provider_at("chat", OpenAiChat::default(), "secret", provider)
         .provider_at("claude", Anthropic, "secret", provider)
         .max_retries(0);
-    let router = lang_api_gateway::router(
-        client,
-        Routing::new(
-            [
-                ("fast".to_owned(), vec![Target::new("chat:real")]),
-                (
-                    "safe".to_owned(),
-                    vec![Target::new("claude:first"), Target::new("chat:second")],
-                ),
-            ]
-            .into(),
-            Duration::from_secs(60),
-        ),
-        key.map_or_else(Access::default, |key| {
-            let mut access = Access::default();
-            access.allow("test", key);
-            access
-        }),
-        Spend::default(),
+    let mut setup = Setup::new(client);
+    setup.routing = Routing::new(
+        [
+            ("fast".to_owned(), vec![Target::new("chat:real")]),
+            (
+                "safe".to_owned(),
+                vec![Target::new("claude:first"), Target::new("chat:second")],
+            ),
+        ]
+        .into(),
+        Duration::from_secs(60),
     );
+    if let Some(key) = key {
+        setup.access.allow("test", key);
+    }
+    let router = lang_api_gateway::router(setup);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -367,7 +365,9 @@ async fn a_key_over_its_limit_is_told_to_wait() {
         requests_per_minute: Some(1),
     };
     let access = Access::new(vec![caller], [].into());
-    let router = lang_api_gateway::router(client, Routing::default(), access, Spend::default());
+    let mut setup = Setup::new(client);
+    setup.access = access;
+    let router = lang_api_gateway::router(setup);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -407,7 +407,9 @@ async fn budgeted(provider: &str, usd: f64) -> String {
         [(Owner::Key("ci".into()), budget)].into(),
         None,
     );
-    let router = lang_api_gateway::router(client, Routing::default(), access, spend);
+    let mut setup = Setup::new(client);
+    (setup.access, setup.spend) = (access, spend);
+    let router = lang_api_gateway::router(setup);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -514,4 +516,47 @@ async fn a_client_that_goes_away_still_pays_for_its_stream() {
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     assert_eq!(keyed(&url, &ask("chat:m")).await.status(), 403);
+}
+
+#[tokio::test]
+async fn the_same_request_is_answered_from_the_cache_for_the_same_team_only() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY); 4]);
+    let client = Client::new().provider_at("chat", OpenAiChat::default(), "secret", &provider);
+    let caller = |name: &str, team: &str| Caller {
+        name: name.into(),
+        secret: name.into(),
+        team: Some(team.into()),
+        requests_per_minute: None,
+    };
+    let mut setup = Setup::new(client);
+    let callers = vec![caller("a", "one"), caller("b", "one"), caller("c", "two")];
+    setup.access = Access::new(callers, [].into());
+    setup.cache = Cache::new(Duration::from_secs(60), 1 << 20);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, lang_api_gateway::router(setup)).await.unwrap() });
+    let send = async |key: &str, body: &Value, control: &str| {
+        let request = reqwest::Client::new().post(&url).bearer_auth(key).json(body);
+        let reply = request.header("cache-control", control).send().await.unwrap();
+        let cache = reply.headers()["x-lang-api-cache"].to_str().unwrap().to_owned();
+        (cache, json_of(reply).await["choices"][0]["message"]["content"].clone())
+    };
+    let body = ask("chat:m");
+    let mut other = ask("chat:m");
+    other["max_tokens"] = json!(10);
+
+    let sent = [
+        send("a", &body, "").await,
+        send("b", &body, "").await,
+        send("c", &body, "").await,
+        send("a", &other, "").await,
+        send("a", &body, "no-cache").await,
+    ];
+
+    let expected = ["miss", "hit", "miss", "miss", "miss"];
+    assert_eq!(
+        sent.map(|(cache, text)| (cache, text == "hello")),
+        expected.map(|cache| (cache.to_owned(), true))
+    );
+    assert_eq!(requests.join().unwrap().len(), 4);
 }

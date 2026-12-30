@@ -127,6 +127,25 @@ For a caller with a budget, a reply is read to its end even if the client goes a
 counted. The file is for one gateway: instances do not share it. In a container, keep it on a
 volume that the container's user can write to.
 
+### Response cache
+
+To answer a repeated request without asking the provider again:
+
+```toml
+[cache]
+ttl_seconds = 300     # how long a reply is kept
+max_megabytes = 64    # the default; the oldest replies make room
+```
+
+Only a request identical to an earlier one gets its reply: the same format, model and every other
+field. Replies are kept apart for each team, or each key without a team. Streamed requests are not
+cached. The header `x-lang-api-cache` of a reply says `hit` or `miss`, and a request sent with
+`cache-control: no-cache` asks the provider again. A reply from the cache costs nothing, but counts
+toward rate limits, and a caller over budget is still refused. The cache is in memory, so it
+starts empty, and each instance has its own.
+
+Leave it off where the same question should get a new answer each time.
+
 ### When a target fails
 
 The next target of a name is tried when one is rate limited, returns a server error or no usable
