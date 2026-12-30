@@ -5,9 +5,10 @@ mod server;
 
 use lang_api::protocol::OpenAiChat;
 use lang_api::{Client, FinishReason, Part, Request, Tool};
-use lang_api_agent::{Agent, Price, Stop};
+use lang_api_agent::{Agent, Decision, Price, Stop};
 use serde_json::json;
 use server::serve_each;
+use std::sync::{Arc, Mutex};
 
 /// Calls `add` with good arguments, a tool that is not there and `add` with broken arguments.
 const CALLS: &str = r#"{"id":"c","model":"m","choices":[{"message":{"tool_calls":[
@@ -105,4 +106,57 @@ async fn a_failed_call_keeps_what_had_happened() {
     assert_eq!(results(&error.messages)[0], ("5", false));
     assert_eq!(error.usage.input_tokens, 10);
     requests.join().unwrap();
+}
+
+/// An agent whose `add` needs approval, and the number of times it ran.
+fn guarded(url: &str) -> (Agent, Arc<Mutex<u32>>) {
+    let ran = Arc::new(Mutex::new(0));
+    let count = ran.clone();
+    let add = Tool {
+        name: "add".into(),
+        description: "Adds two numbers".into(),
+        parameters: json!({ "type": "object" }),
+    };
+    let client = Client::new().provider_at("local", OpenAiChat::compatible(), "", url);
+    let agent = Agent::new(client).tool_with_approval(add, move |arguments| {
+        *count.lock().unwrap() += 1;
+        async move { Ok(arguments.to_string()) }
+    });
+    (agent, ran)
+}
+
+#[tokio::test]
+async fn a_tool_that_needs_approval_runs_only_with_it() {
+    let cases: [(Option<Decision>, &str, u32); 4] = [
+        (None, "Error: the call was rejected: there is no one to approve it", 0),
+        (
+            Some(Decision::Reject("not today".into())),
+            "Error: the call was rejected: not today",
+            0,
+        ),
+        (Some(Decision::Allow), r#"{"a":2,"b":3}"#, 1),
+        (Some(Decision::Change(json!({ "a": 1 }))), r#"{"a":1}"#, 1),
+    ];
+    for (decision, result, runs) in cases {
+        let (url, requests) = serve_each(vec![("200 OK", "", CALLS), ("200 OK", "", ANSWER)]);
+        let (mut agent, ran) = guarded(&url);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        if let Some(decision) = decision {
+            let kept = seen.clone();
+            agent = agent.hook(move |call| {
+                kept.lock().unwrap().push((call.id, call.name, call.needs_approval));
+                let decision = decision.clone();
+                async move { decision }
+            });
+            let run = agent.run(Request::new("local:m").user("2 + 3?")).await.unwrap();
+            // Not asked about the missing tool or the broken arguments.
+            assert_eq!(*seen.lock().unwrap(), [("1".to_owned(), "add".to_owned(), true)]);
+            assert_eq!(results(&run.messages)[0].0, result);
+        } else {
+            let run = agent.run(Request::new("local:m").user("2 + 3?")).await.unwrap();
+            assert_eq!(results(&run.messages)[0], (result, true));
+        }
+        assert_eq!(*ran.lock().unwrap(), runs, "{result}");
+        requests.join().unwrap();
+    }
 }

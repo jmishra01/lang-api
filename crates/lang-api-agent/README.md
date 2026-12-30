@@ -30,9 +30,31 @@ conversation can be sent again to go on.
 
 A tool that returns an error, a call for a tool that is not there and arguments that are not JSON
 are all told to the model, which can try again. The arguments need not match the tool's schema, so
-check them. Tools run one after another, without asking anyone first.
+check them. Tools run one after another.
+
+## Approval
+
+A hook sees every call before it runs, and allows it, changes its arguments or rejects it with a
+reason that the model is told. A tool added with `tool_with_approval` runs only when the hook
+allows it, and never without a hook.
+
+```rust,ignore
+let agent = Agent::new(client)
+    .tool(search, run_search)
+    .tool_with_approval(delete_file, run_delete)
+    .hook(async |call| {
+        if call.needs_approval && !ask_the_user(&call).await {
+            return Decision::Reject("the user said no".into());
+        }
+        Decision::Allow
+    });
+```
+
+`Allow` approves a call, so look at `needs_approval` before returning it. The hook may take as long
+as it likes, and the run waits for it in memory: a run cannot yet be saved and resumed later. When
+the hook changes arguments, the conversation still shows the model's.
 
 ## What is not here yet
 
-Streaming, approval before a tool runs, saved sessions, MCP and subagents. See the
+Streaming, saved sessions, MCP and subagents. See the
 [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).

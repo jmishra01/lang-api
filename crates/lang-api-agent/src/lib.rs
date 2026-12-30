@@ -32,7 +32,36 @@ use serde_json::Value;
 /// What a tool gives back: text for the model, whether it worked or not.
 pub type ToolResult = Result<String, String>;
 
-type Handler = dyn Fn(Value) -> Pin<Box<dyn Future<Output = ToolResult> + Send>> + Send + Sync;
+type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+type Handler = dyn Fn(Value) -> Boxed<ToolResult> + Send + Sync;
+type Hook = dyn Fn(ToolCall) -> Boxed<Decision> + Send + Sync;
+
+/// A call that is about to run, as the hook sees it.
+#[derive(Debug, Clone)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: Value,
+    /// Whether the tool was added with [`Agent::tool_with_approval`].
+    pub needs_approval: bool,
+}
+
+/// What to do with a call.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decision {
+    /// Run it as the model asked.
+    Allow,
+    /// Run it with these arguments instead. The conversation still shows the model's.
+    Change(Value),
+    /// Do not run it, and tell the model why.
+    Reject(String),
+}
+
+struct Entry {
+    tool: Tool,
+    run: Box<Handler>,
+    needs_approval: bool,
+}
 
 /// Dollars per million tokens of the model in use.
 #[derive(Debug, Clone, Copy)]
@@ -107,7 +136,8 @@ impl std::error::Error for Error {
 /// steps, of which there are 10.
 pub struct Agent {
     client: Client,
-    tools: Vec<(Tool, Box<Handler>)>,
+    tools: Vec<Entry>,
+    hook: Option<Box<Hook>>,
     max_steps: u32,
     max_tokens: Option<u64>,
     max_cost: Option<f64>,
@@ -119,6 +149,7 @@ impl Agent {
         Self {
             client,
             tools: Vec::new(),
+            hook: None,
             max_steps: 10,
             max_tokens: None,
             max_cost: None,
@@ -128,13 +159,47 @@ impl Agent {
 
     /// Adds a tool and what runs it. It gets the arguments the model sent, which need not match
     /// the tool's schema.
-    pub fn tool<F, Fut>(mut self, tool: Tool, run: F) -> Self
+    pub fn tool<F, Fut>(self, tool: Tool, run: F) -> Self
     where
         F: Fn(Value) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ToolResult> + Send + 'static,
     {
-        self.tools
-            .push((tool, Box::new(move |arguments| Box::pin(run(arguments)))));
+        self.add(tool, run, false)
+    }
+
+    /// Adds a tool that runs only when the [hook](Agent::hook) allows the call. Without a hook
+    /// its calls are rejected.
+    pub fn tool_with_approval<F, Fut>(self, tool: Tool, run: F) -> Self
+    where
+        F: Fn(Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ToolResult> + Send + 'static,
+    {
+        self.add(tool, run, true)
+    }
+
+    fn add<F, Fut>(mut self, tool: Tool, run: F, needs_approval: bool) -> Self
+    where
+        F: Fn(Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ToolResult> + Send + 'static,
+    {
+        self.tools.push(Entry {
+            tool,
+            run: Box::new(move |arguments| Box::pin(run(arguments))),
+            needs_approval,
+        });
+        self
+    }
+
+    /// Sees every call before it runs, and decides what happens to it. It may take as long as it
+    /// needs, to ask a person for example; the run waits. It is not asked about calls that would
+    /// not run anyway: of a tool that is not there, with arguments that are not JSON, or at a
+    /// limit.
+    pub fn hook<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: Fn(ToolCall) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Decision> + Send + 'static,
+    {
+        self.hook = Some(Box::new(move |call| Box::pin(hook(call))));
         self
     }
 
@@ -167,7 +232,7 @@ impl Agent {
     ///
     /// A call to the model failed. A tool that fails is not an error here: the model is told.
     pub async fn run(&self, mut request: Request) -> Result<Outcome, Box<Error>> {
-        request.tools.extend(self.tools.iter().map(|(tool, _)| tool.clone()));
+        request.tools.extend(self.tools.iter().map(|entry| entry.tool.clone()));
         let mut usage = Usage::default();
         let mut steps = 0;
         loop {
@@ -218,7 +283,7 @@ impl Agent {
             let mut results = Vec::with_capacity(calls.len());
             for (id, name, arguments) in calls {
                 let result = match stop {
-                    None => self.call(name, arguments).await,
+                    None => self.call(id, name, arguments).await,
                     Some(_) => Err("not run: the run had ended".to_owned()),
                 };
                 let is_error = result.is_err();
@@ -246,14 +311,33 @@ impl Agent {
         }
     }
 
-    async fn call(&self, name: &str, arguments: &str) -> ToolResult {
-        let Some((_, run)) = self.tools.iter().find(|(tool, _)| tool.name == name) else {
+    async fn call(&self, id: &str, name: &str, arguments: &str) -> ToolResult {
+        let Some(entry) = self.tools.iter().find(|entry| entry.tool.name == name) else {
             return Err(format!("there is no tool {name:?}"));
         };
         // Some providers send nothing for a tool without arguments.
         let arguments = if arguments.trim().is_empty() { "{}" } else { arguments };
-        let arguments =
+        let arguments: Value =
             serde_json::from_str(arguments).map_err(|error| format!("the arguments are not JSON: {error}"))?;
-        run(arguments).await
+        let arguments = match &self.hook {
+            Some(hook) => {
+                let call = ToolCall {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    arguments: arguments.clone(),
+                    needs_approval: entry.needs_approval,
+                };
+                match hook(call).await {
+                    Decision::Allow => arguments,
+                    Decision::Change(changed) => changed,
+                    Decision::Reject(why) => return Err(format!("the call was rejected: {why}")),
+                }
+            }
+            None if entry.needs_approval => {
+                return Err("the call was rejected: there is no one to approve it".to_owned());
+            }
+            None => arguments,
+        };
+        (entry.run)(arguments).await
     }
 }
