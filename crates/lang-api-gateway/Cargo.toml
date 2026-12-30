@@ -14,8 +14,10 @@ repository.workspace = true
 axum.workspace = true
 futures-util.workspace = true
 lang-api.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+toml.workspace = true
 
 [dev-dependencies]
 reqwest.workspace = true
