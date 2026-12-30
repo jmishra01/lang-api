@@ -148,6 +148,15 @@ let agent = Agent::new(client)
 as it likes, and the run waits for it in memory. When
 the hook changes arguments, the conversation still shows the model's.
 
+## Live tests
+
+`tests/live.rs` runs compaction, a subagent and a handoff against the real APIs. It costs a little
+money, so it is ignored unless asked for:
+
+```bash
+cargo test -p lang-api-agent --test live openai -- --ignored
+```
+
 ## What is not here yet
 
 Streaming and MCP over HTTP. See the
