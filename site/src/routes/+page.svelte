@@ -1,14 +1,11 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lang-api: one API for many LLM providers, in Rust</title>
-<meta name="description" content="A Rust library, command line tool, gateway and agent loop that give one API over OpenAI, Anthropic, Gemini and compatible servers.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23b7410e'/%3E%3Cpath d='M3 5h4l2 3h4M3 11h4l2-3' stroke='white' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css">
-</head>
-<body>
+<script>
+  import * as samples from '#lib/samples.js';
+</script>
+
+<svelte:head>
+  <title>lang-api: one API for many LLM providers, in Rust</title>
+  <meta name="description" content="A Rust library, command line tool, gateway and agent loop that give one API over OpenAI, Anthropic, Gemini and compatible servers.">
+</svelte:head>
 
 <header class="top">
   <nav class="wrap" aria-label="Sections">
@@ -76,79 +73,29 @@
 
   <article id="library">
     <h3>Library</h3>
-    <pre><code>[dependencies]
-lang-api = { git = "https://github.com/jmishra01/lang-api" }
-tokio = { version = "1", features = ["full"] }</code></pre>
-    <pre><code>use lang_api::{Client, Request};
-
-#[tokio::main]
-async fn main() -&gt; Result&lt;(), lang_api::Error&gt; {
-    // Uses whichever of OPENAI_API_KEY, ANTHROPIC_API_KEY and GEMINI_API_KEY is set.
-    let client = Client::from_env();
-    let response = client
-        .send(&amp;Request::new("anthropic:claude-opus-5-6").user("Write a short bedtime story"))
-        .await?;
-    println!("{}", response.text());
-    Ok(())
-}</code></pre>
+    <pre><code>{samples.libraryToml}</code></pre>
+    <pre><code>{samples.libraryRust}</code></pre>
   </article>
 
   <article id="cli">
     <h3>Command line</h3>
-    <pre><code>cargo install --git https://github.com/jmishra01/lang-api lang-api-cli
-
-export OPENAI_API_KEY=...      # or ANTHROPIC_API_KEY, GEMINI_API_KEY
-lang-api models openai
-lang-api prompt openai:gpt-4o-mini "Write a short bedtime story"</code></pre>
+    <pre><code>{samples.cli}</code></pre>
   </article>
 
   <article id="gateway">
     <h3>Gateway</h3>
     <p>An HTTP server for the OpenAI, Anthropic and Gemini request formats. Each can call any provider.</p>
-    <pre><code>git clone https://github.com/jmishra01/lang-api
-cd lang-api
-OPENAI_API_KEY=... cargo run -p lang-api-gateway</code></pre>
+    <pre><code>{samples.gatewayRun}</code></pre>
     <p>Then send it an Anthropic-format request that OpenAI answers:</p>
-    <pre><code>curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \
-  -d '{"model": "openai:gpt-4o-mini", "max_tokens": 100,
-       "messages": [{"role": "user", "content": "Hi"}]}'</code></pre>
+    <pre><code>{samples.gatewayCurl}</code></pre>
     <p>No container image is published yet. To build one, run <code>docker build -t lang-api-gateway .</code> in the clone, and see the <a href="https://github.com/jmishra01/lang-api/tree/main/crates/lang-api-gateway#container">container instructions</a>.</p>
   </article>
 
   <article id="agents">
     <h3>Agents</h3>
     <p>A loop that asks the model, runs the tools it calls and asks again, until it answers or reaches a limit.</p>
-    <pre><code>[dependencies]
-lang-api = { git = "https://github.com/jmishra01/lang-api" }
-lang-api-agent = { git = "https://github.com/jmishra01/lang-api" }
-serde_json = "1"
-tokio = { version = "1", features = ["full"] }</code></pre>
-    <pre><code>use lang_api::{Client, Request, Tool};
-use lang_api_agent::Agent;
-use serde_json::json;
-
-#[tokio::main]
-async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
-    let weather = Tool {
-        name: "weather".into(),
-        description: "Current weather in a city".into(),
-        parameters: json!({
-            "type": "object",
-            "properties": { "city": { "type": "string" } },
-            "required": ["city"]
-        }),
-    };
-    let agent = Agent::new(Client::from_env())
-        .tool(weather, async |arguments| Ok(format!("Sunny in {}", arguments["city"])))
-        .max_steps(5)
-        .max_tokens(20_000);
-
-    let run = agent
-        .run(Request::new("anthropic:claude-opus-5-6").user("Umbrella in Pune?"))
-        .await?;
-    println!("{:?}: {}", run.stop, run.text());
-    Ok(())
-}</code></pre>
+    <pre><code>{samples.agentToml}</code></pre>
+    <pre><code>{samples.agentRust}</code></pre>
   </article>
 </section>
 
@@ -210,7 +157,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
     </table>
   </div>
   <p>The Chat Completions codec also reaches Ollama, vLLM, Groq, DeepSeek, OpenRouter and other compatible servers. For example, with Ollama:</p>
-  <pre><code>OPENAI_CHAT_BASE_URL=http://localhost:11434/v1 lang-api prompt openai-chat:&lt;model&gt; "Say hello"</code></pre>
+  <pre><code>{samples.ollama}</code></pre>
 </section>
 
 <section class="wrap" id="status">
@@ -236,6 +183,3 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
   </p>
   <p><a href="https://github.com/jmishra01/lang-api/blob/main/LICENSE">MIT license</a></p>
 </footer>
-
-</body>
-</html>
