@@ -1,10 +1,13 @@
 use std::process::ExitCode;
+use std::time::Duration;
 
 use lang_api::Client;
 use lang_api_gateway::{Setup, config};
 use tokio::net::TcpListener;
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:4000";
+/// How long a connection may wait to send the headers of a request.
+const HEADERS_WITHIN: Duration = Duration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -49,7 +52,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .into());
     }
     eprintln!("listening on http://{address}");
-    axum::serve(listener, lang_api_gateway::router(setup)).await?;
+    lang_api_gateway::serve(listener, lang_api_gateway::router(setup), HEADERS_WITHIN).await;
     Ok(())
 }
 

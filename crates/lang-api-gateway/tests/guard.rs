@@ -50,3 +50,19 @@ fn other_text_and_files_are_left_alone() {
     // A field that is only called `data` is text like any other.
     assert_eq!(redacted(json!({ "data": key }))["data"], "[redacted]");
 }
+
+#[test]
+fn only_a_whole_data_url_is_left_unread() {
+    let key = format!("sk-{:1<30}", "");
+    let mut body = json!({
+        "file": "data:application/pdf;base64,JVBERi0xLjQK",
+        "text": format!("data:;base64, {key}"),
+        "more": format!("data:text/plain;base64,aGk= and {key}"),
+    });
+
+    RedactSecrets.before(&Who::default(), &mut body).unwrap();
+
+    assert_eq!(body["file"], "data:application/pdf;base64,JVBERi0xLjQK");
+    assert_eq!(body["text"], "data:;base64, [redacted]");
+    assert_eq!(body["more"], "data:text/plain;base64,aGk= and [redacted]");
+}

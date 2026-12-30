@@ -242,6 +242,8 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         cache,
         guardrails,
         metrics,
+        body_room: crate::BODY_ROOM,
+        body_timeout: crate::BODY_TIMEOUT,
     })
 }
 

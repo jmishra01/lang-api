@@ -7,18 +7,22 @@ pub mod config;
 pub mod guard;
 pub mod metrics;
 pub mod routing;
+mod serve;
 pub mod spend;
 mod trace;
 
 use std::convert::Infallible;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Bytes, HttpBody};
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request as HttpRequest, State};
+use axum::http::uri::Authority;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -26,17 +30,23 @@ use futures_util::stream;
 use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAiChat, ServerProtocol, StreamEncoder};
 use lang_api::{Client, Error, Event, EventStream, Request};
 use serde_json::{Value, json};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::access::{Access, Refusal, Who};
 use crate::cache::Cache;
 use crate::guard::Guardrail;
 use crate::metrics::{Metrics, Timer};
 use crate::routing::Routing;
+pub use crate::serve::serve;
 use crate::spend::{Period, Spend};
 use crate::trace::Call;
 
 /// Room for the images and files a request can carry.
 const BODY_LIMIT: usize = 32 * 1024 * 1024;
+/// Room for the request bodies held at once, unless set otherwise.
+const BODY_ROOM: usize = 256 * 1024 * 1024;
+/// How long a request body may take to arrive, unless set otherwise.
+const BODY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The format a client speaks.
 #[derive(Clone, Copy)]
@@ -176,6 +186,9 @@ struct Gateway {
     metrics: Arc<Metrics>,
     /// Set when `/metrics` is served: the keys that may read it, or any key if empty.
     readers: Option<Vec<String>>,
+    /// What is left of the room for request bodies, in KiB.
+    room: Arc<Semaphore>,
+    body_timeout: Duration,
 }
 
 /// What a gateway is made of. [`Setup::new`] takes anyone, knows no shorter names, sets no
@@ -193,6 +206,11 @@ pub struct Setup {
     /// To serve `/metrics`, the names of the keys that may read it; any key may if there are
     /// none.
     pub metrics: Option<Vec<String>>,
+    /// Bytes of request bodies held at once, over all requests; one that does not fit gets
+    /// status 503. It bounds the memory that requests can take up.
+    pub body_room: usize,
+    /// How long a request body may take to arrive.
+    pub body_timeout: Duration,
 }
 
 impl Setup {
@@ -205,6 +223,8 @@ impl Setup {
             cache: Cache::default(),
             guardrails: Vec::new(),
             metrics: None,
+            body_room: BODY_ROOM,
+            body_timeout: BODY_TIMEOUT,
         }
     }
 }
@@ -274,6 +294,10 @@ impl Gateway {
 /// the server can spend on the providers. What each request costs is counted, and a caller whose
 /// budget is used up is turned away.
 ///
+/// A request's key is checked before its body is read, and the bodies held at once are limited.
+/// Open access is only for this machine: a request whose `Host` names another is refused, so
+/// that a web page cannot reach the server through a name of its own.
+///
 /// With a cache, a request that is not streamed and is the same as an earlier one of the same team,
 /// or of the same key without a team, gets the earlier reply. `cache-control: no-cache` asks the
 /// provider again.
@@ -286,15 +310,18 @@ pub fn router(setup: Setup) -> Router {
         cache,
         guardrails,
         metrics,
+        body_room,
+        body_timeout,
     } = setup;
-    Router::new()
+    let open = access.is_open();
+    let router = Router::new()
         .route(
             "/v1/chat/completions",
-            post(|state, headers, body| handle(Format::OpenAi, None, state, headers, body)),
+            post(|state, headers, request| handle(Format::OpenAi, None, state, headers, request)),
         )
         .route(
             "/v1/messages",
-            post(|state, headers, body| handle(Format::Anthropic, None, state, headers, body)),
+            post(|state, headers, request| handle(Format::Anthropic, None, state, headers, request)),
         )
         // A wildcard, since model names may hold slashes.
         .route("/v1/models/{*target}", post(gemini))
@@ -302,6 +329,8 @@ pub fn router(setup: Setup) -> Router {
         .route("/metrics", get(read_metrics))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(Arc::new(Gateway {
+            room: Arc::new(Semaphore::new((body_room / 1024).min(Semaphore::MAX_PERMITS))),
+            body_timeout,
             once: client.clone().max_retries(0),
             client,
             routing,
@@ -311,7 +340,38 @@ pub fn router(setup: Setup) -> Router {
             guardrails,
             metrics: Arc::default(),
             readers: metrics,
-        }))
+        }));
+    if open {
+        router.layer(middleware::from_fn(local_only))
+    } else {
+        router
+    }
+}
+
+/// Without keys, the only protection is that others cannot reach the server. A web page can, by
+/// pointing a name of its own at this machine, and the browser then names that in `Host`.
+async fn local_only(request: HttpRequest, next: Next) -> Response {
+    let host = request.headers().get(header::HOST);
+    // Browsers always send it, so a request without one is not from a web page.
+    if host.is_none_or(|host| host.to_str().is_ok_and(is_local)) {
+        return next.run(request).await;
+    }
+    let message = "without gateway keys, only requests to localhost or a loopback address are served";
+    let body = json!({ "error": { "type": "permission_error", "message": message } }).to_string();
+    let json_type = [(header::CONTENT_TYPE, "application/json")];
+    (StatusCode::FORBIDDEN, json_type, body).into_response()
+}
+
+/// Whether a `Host` value, with or without a port, names this machine.
+fn is_local(host: &str) -> bool {
+    let Ok(authority) = host.parse::<Authority>() else {
+        return false;
+    };
+    let name = authority.host().trim_start_matches('[').trim_end_matches(']');
+    let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+    name == "localhost"
+        || name.ends_with(".localhost")
+        || name.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
 }
 
 /// What the URL says, in the format that keeps the model and the choice to stream there.
@@ -325,7 +385,7 @@ async fn gemini(
     RawQuery(query): RawQuery,
     state: State<Arc<Gateway>>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    request: HttpRequest,
 ) -> Response {
     let sse = query.is_some_and(|query| query.split('&').any(|pair| pair == "alt=sse"));
     let stream = match target.rsplit_once(':') {
@@ -343,7 +403,7 @@ async fn gemini(
                 model: model.to_owned(),
                 stream,
             };
-            handle(Format::Gemini, Some(target), state, headers, body).await
+            handle(Format::Gemini, Some(target), state, headers, request).await
         }
         Err(failure) => failure.respond(Format::Gemini),
     }
@@ -354,7 +414,7 @@ async fn handle(
     target: Option<Target>,
     State(gateway): State<Arc<Gateway>>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    request: HttpRequest,
 ) -> Response {
     let timer = Timer::start(gateway.metrics.clone());
     let metrics = gateway.metrics.clone();
@@ -365,9 +425,17 @@ async fn handle(
             return failure.respond(format);
         }
     };
+    // Only now that the key has been checked: nobody else gets to fill memory.
+    let (body, room) = match read_body(&gateway, request).await {
+        Ok(read) => read,
+        Err(failure) => {
+            metrics.request(&who, failure.status.as_u16());
+            return failure.respond(format);
+        }
+    };
     let budgeted = gateway.spend.budgeted(&who);
     let caller = who.clone();
-    let work = serve(format, target, gateway, who, headers, body, timer);
+    let work = answer(format, target, gateway, who, headers, (body, room), timer);
     let result = if budgeted {
         // Carried through even if the client goes away, so that what is billed is counted.
         tokio::spawn(work).await.unwrap_or_else(|_| {
@@ -384,13 +452,32 @@ async fn handle(
     response
 }
 
-async fn serve(
+async fn read_body(gateway: &Gateway, request: HttpRequest) -> Result<(Bytes, OwnedSemaphorePermit), Failure> {
+    // A body that does not say its length may be as long as any.
+    let length = request.body().size_hint().exact();
+    let length = length
+        .and_then(|length| usize::try_from(length).ok())
+        .unwrap_or(BODY_LIMIT);
+    let kib = u32::try_from(length.min(BODY_LIMIT).div_ceil(1024).max(1)).unwrap_or(u32::MAX);
+    let room = gateway.room.clone().try_acquire_many_owned(kib).map_err(|_| Failure {
+        retry_after: Some(1),
+        ..Failure::new(StatusCode::SERVICE_UNAVAILABLE, "too many requests at once")
+    })?;
+    let body = tokio::time::timeout(gateway.body_timeout, Bytes::from_request(request, &()))
+        .await
+        .map_err(|_| Failure::new(StatusCode::REQUEST_TIMEOUT, "the body did not arrive in time"))?
+        .map_err(|rejection: BytesRejection| Failure::new(rejection.status(), rejection.body_text()))?;
+    Ok((body, room))
+}
+
+async fn answer(
     format: Format,
     target: Option<Target>,
     gateway: Arc<Gateway>,
     who: Who,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    // The room is given back once the request has been answered.
+    (body, _room): (Bytes, OwnedSemaphorePermit),
     mut timer: Timer,
 ) -> Result<Response, Failure> {
     // A web page cannot send this type to another origin without permission.
@@ -404,7 +491,6 @@ async fn serve(
             "content-type must be application/json",
         ));
     }
-    let body = body.map_err(|rejection| Failure::new(rejection.status(), rejection.body_text()))?;
     let mut body: Value = serde_json::from_slice(&body)
         .map_err(|error| Failure::new(StatusCode::BAD_REQUEST, format!("the body is not JSON: {error}")))?;
 
@@ -428,6 +514,13 @@ async fn serve(
     let mut incoming = codec.decode_request(body).map_err(|error| Failure::request(&error))?;
     if let Some(target) = target {
         incoming.stream = target.stream;
+    }
+    // The name goes into logs, where a line break would start a line of the client's own.
+    if incoming.request.model.chars().any(char::is_control) {
+        return Err(Failure::new(
+            StatusCode::BAD_REQUEST,
+            "a model name cannot hold control characters",
+        ));
     }
     if incoming.stream && gateway.guardrails.iter().any(|guardrail| guardrail.checks_replies()) {
         return Err(Failure::new(
