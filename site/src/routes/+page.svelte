@@ -137,6 +137,8 @@
         <li>Tools that run only with approval</li>
         <li>Sessions you can save and resume</li>
         <li>Summaries of long conversations</li>
+        <li>Subagents and handoffs, under one set of limits</li>
+        <li>MCP: use a server’s tools or serve your own (<code>mcp</code> feature)</li>
       </ul>
     </div>
   </div>
@@ -165,7 +167,7 @@
   <p>lang-api is early, and APIs may change between 0.x releases.</p>
   <ul>
     <li>Not yet supported: Bedrock, Vertex and Azure.</li>
-    <li>The agent loop does not stream, and has no MCP support or subagents yet.</li>
+    <li>The agent loop does not stream, and MCP over HTTP is not supported yet.</li>
     <li>Offline tests replay recorded replies for the OpenAI APIs and hand-written ones for the rest.</li>
     <li>The gateway speaks plain HTTP, so put TLS in front of it before it crosses a network.</li>
   </ul>
