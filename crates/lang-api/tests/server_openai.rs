@@ -144,7 +144,8 @@ fn reply(content: Value, stop_reason: &str) -> Response {
     Anthropic
         .decode(json!({
             "id": "msg_1", "model": "answered", "stop_reason": stop_reason, "content": content,
-            "usage": { "input_tokens": 7, "output_tokens": 3, "cache_read_input_tokens": 2 }
+            "usage": { "input_tokens": 7, "output_tokens": 3, "cache_read_input_tokens": 2,
+                "cache_creation_input_tokens": 4, "cache_creation": { "ephemeral_1h_input_tokens": 1 } }
         }))
         .unwrap()
 }

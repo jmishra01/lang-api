@@ -143,6 +143,7 @@ page, and update them when they change. A team lets several keys share one budge
 [prices."openai:gpt-6-luna"]   # the provider:model, not your name for it
 input = 0.10                    # dollars per million tokens
 output = 0.50
+long_prompt = 272000            # requests with more input tokens than this cost more
 
 [keys.nightly]
 key_env = "BATCH_KEY"           # made as WEB_KEY was

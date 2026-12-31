@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -24,11 +25,15 @@ pub struct Price {
     pub output: f64,
     /// For input read from the provider's cache; the same as `input` if not set.
     pub cached_input: Option<f64>,
-    /// For input written to the provider's cache; 1.25 times `input`, as Anthropic charges, if not
-    /// set.
+    /// For input written to the provider's cache; 1.25 times `input`, as Anthropic and
+    /// OpenAI charge, if not set.
     pub cache_write: Option<f64>,
-    /// The same for input kept there for an hour; twice `input` if not set.
+    /// The same for input kept there for longer; twice `input`, as Anthropic charges for an hour,
+    /// if not set.
     pub cache_write_hour: Option<f64>,
+    /// A request with more input tokens than this costs twice as much for all its input, cached or
+    /// not, and 1.5 times as much for its output.
+    pub long_prompt: Option<NonZeroU64>,
 }
 
 impl Price {
@@ -37,12 +42,14 @@ impl Price {
         let cached = usage.cached_input_tokens.min(usage.input_tokens);
         let written = usage.cache_write_tokens.min(usage.input_tokens - cached);
         let hour = usage.cache_write_hour_tokens.min(written);
+        let long = self.long_prompt.is_some_and(|limit| usage.input_tokens > limit.get());
+        let (input_times, output_times) = if long { (2.0, 1.5) } else { (1.0, 1.0) };
         // Dollars per million tokens are also thousandths of the counting unit per token.
-        let thousands = (usage.input_tokens - cached - written) as f64 * self.input
+        let input = (usage.input_tokens - cached - written) as f64 * self.input
             + cached as f64 * self.cached_input.unwrap_or(self.input)
             + (written - hour) as f64 * self.cache_write.unwrap_or(1.25 * self.input)
-            + hour as f64 * self.cache_write_hour.unwrap_or(2.0 * self.input)
-            + usage.output_tokens as f64 * self.output;
+            + hour as f64 * self.cache_write_hour.unwrap_or(2.0 * self.input);
+        let thousands = input * input_times + usage.output_tokens as f64 * self.output * output_times;
         (thousands * 1000.0).round() as u64
     }
 }

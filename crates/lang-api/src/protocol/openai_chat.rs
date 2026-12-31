@@ -152,6 +152,7 @@ impl Protocol for OpenAiChat {
         };
 
         let usage = &body["usage"];
+        let details = &usage["prompt_tokens_details"];
         Ok(Response {
             id: string(&body, "id")?,
             model: string(&body, "model")?,
@@ -167,7 +168,8 @@ impl Protocol for OpenAiChat {
             usage: Usage {
                 input_tokens: usage["prompt_tokens"].as_u64().unwrap_or(0),
                 output_tokens: usage["completion_tokens"].as_u64().unwrap_or(0),
-                cached_input_tokens: usage["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0),
+                cached_input_tokens: details["cached_tokens"].as_u64().unwrap_or(0),
+                cache_write_tokens: details["cache_write_tokens"].as_u64().unwrap_or(0),
                 ..Usage::default()
             },
             rate_limit: RateLimit::default(),

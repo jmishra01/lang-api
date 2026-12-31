@@ -136,6 +136,7 @@ impl Protocol for OpenAi {
         };
 
         let usage = &body["usage"];
+        let details = &usage["input_tokens_details"];
         Ok(Response {
             id: string(&body, "id")?,
             model: string(&body, "model")?,
@@ -151,8 +152,11 @@ impl Protocol for OpenAi {
             usage: Usage {
                 input_tokens: usage["input_tokens"].as_u64().unwrap_or(0),
                 output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
-                cached_input_tokens: usage["input_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0),
-                ..Usage::default()
+                cached_input_tokens: details["cached_tokens"].as_u64().unwrap_or(0),
+                cache_write_tokens: details["cache_write_tokens"].as_u64().unwrap_or(0),
+                cache_write_hour_tokens: details["cache_write_tokens_details"]["ttl_12h_tokens"]
+                    .as_u64()
+                    .unwrap_or(0),
             },
             rate_limit: RateLimit::default(),
             raw: body,

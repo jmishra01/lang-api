@@ -1,5 +1,6 @@
 //! Costs and budgets.
 
+use std::num::NonZeroU64;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lang_api::Usage;
@@ -81,6 +82,26 @@ fn cache_writes_cost_more() {
     usage.cache_write_hour_tokens = 1_000_000;
     assert_eq!(spend.record(&who(), "a:m", usage, noon()), Some(20.0));
     assert_eq!(spend.record(&who(), "a:set", usage, noon()), Some(15.0));
+}
+
+#[test]
+fn a_long_prompt_costs_more_for_the_whole_request() {
+    let price = Price {
+        input: 2.0,
+        output: 10.0,
+        cached_input: Some(0.5),
+        long_prompt: NonZeroU64::new(1000),
+        ..Price::default()
+    };
+    let spend = Spend::new([("a:m".to_owned(), price)].into(), [].into(), None);
+    let cost = |usage| spend.record(&who(), "a:m", usage, noon()).unwrap();
+
+    assert!((cost(usage()) - 0.0064).abs() < 1e-9);
+    let mut long = usage();
+    long.input_tokens = 1001;
+    long.cache_write_tokens = 101;
+    // Per million: 500 at 2, 400 at 0.5 and 101 at 2.5, twice; and 500 at 10, one and a half times.
+    assert!((cost(long) - (2.0 * 1452.5 + 1.5 * 5000.0) / 1e6).abs() < 1e-9);
 }
 
 #[test]

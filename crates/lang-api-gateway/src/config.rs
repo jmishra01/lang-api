@@ -1,11 +1,12 @@
 //! The file that names the gateway's providers, models, callers, budgets, cache, guardrails and metrics. Keys stay in the environment.
 
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use lang_api::Client;
-use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat};
+use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
 use serde::Deserialize;
 
 use crate::Setup;
@@ -79,6 +80,8 @@ struct Cost {
     cached_input: Option<f64>,
     cache_write: Option<f64>,
     cache_write_hour: Option<f64>,
+    /// The input tokens above which a whole request costs more.
+    long_prompt: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -307,7 +310,7 @@ fn spend(
 ) -> Result<Spend, String> {
     let mut prices = HashMap::new();
     for (model, cost) in costs {
-        client
+        let protocol = client
             .protocol_of(&model)
             .map_err(|error| format!("price of {model:?}: {error}"))?;
         let each = [
@@ -320,12 +323,21 @@ fn spend(
         if !each.iter().all(|price| price.is_finite() && *price >= 0.0) {
             return Err(format!("price of {model:?}: a price must not be below 0"));
         }
+        let long_prompt = cost
+            .long_prompt
+            .map(|limit| {
+                NonZeroU64::new(limit).ok_or_else(|| format!("price of {model:?}: long_prompt must be above 0"))
+            })
+            .transpose()?;
+        // What OpenAI charges to keep input for 12 hours; `Price` assumes Anthropic's hour.
+        let kept_longer = (protocol == OpenAi.name()).then_some(2.5 * cost.input);
         let price = Price {
             input: cost.input,
             output: cost.output,
             cached_input: cost.cached_input,
             cache_write: cost.cache_write,
-            cache_write_hour: cost.cache_write_hour,
+            cache_write_hour: cost.cache_write_hour.or(kept_longer),
+            long_prompt,
         };
         prices.insert(model, price);
     }

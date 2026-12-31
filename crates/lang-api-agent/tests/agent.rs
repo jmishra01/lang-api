@@ -62,6 +62,24 @@ async fn tools_run_and_their_errors_go_back_to_the_model() {
 }
 
 #[tokio::test]
+async fn cache_writes_are_charged_at_their_own_price() {
+    let details = r#""prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":8}"#;
+    let answer = ANSWER.replace("\"completion_tokens\"", &format!("{details},\"completion_tokens\""));
+    let answer: &'static str = answer.leak();
+    let mut set = Price::new(1e6, 0.0);
+    (set.cached_input, set.cache_write) = (Some(0.5e6), Some(2e6));
+
+    // Of 20 tokens, 8 are neither read nor written.
+    for (price, cost) in [(Price::new(1e6, 0.0), 22.0), (set, 26.0)] {
+        let (url, requests) = serve_each(vec![("200 OK", "", answer)]);
+        let agent = agent(&url).price(price);
+        let run = agent.run(Request::new("local:m").user("2 + 3?")).await.unwrap();
+        assert_eq!(run.cost, Some(cost));
+        requests.join().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn each_limit_stops_the_run_without_running_more_tools() {
     let price = Price::new(1e6, 0.0);
     for (limit, stop) in [(0, Stop::StepLimit), (1, Stop::TokenLimit), (2, Stop::CostLimit)] {
