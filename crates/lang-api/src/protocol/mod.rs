@@ -13,6 +13,8 @@ mod anthropic_server;
 #[cfg(feature = "gemini")]
 mod gemini;
 #[cfg(feature = "gemini")]
+mod gemini_interactions_server;
+#[cfg(feature = "gemini")]
 mod gemini_server;
 #[cfg(feature = "openai")]
 mod openai;
@@ -36,8 +38,8 @@ pub use openai::OpenAi;
 #[cfg(feature = "openai")]
 pub use openai_chat::OpenAiChat;
 
-/// A wire format as a server that accepts its requests needs it. `OpenAi`, `OpenAiChat` and
-/// `Anthropic` are also [`Protocol`]s; `GenerateContent` is only this.
+/// A wire format as a server that accepts its requests needs it. `OpenAi`, `OpenAiChat`,
+/// `Anthropic` and `Gemini` are also [`Protocol`]s; `GenerateContent` is only this.
 pub trait ServerProtocol: Send + Sync {
     /// The [`Protocol::name`] of the providers that speak this format, so that a server knows
     /// when it can pass on [`Incoming::untranslated`].

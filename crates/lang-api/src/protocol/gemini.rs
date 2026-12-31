@@ -7,7 +7,7 @@ use crate::{
     Cache, Effort, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
 };
 
-const NAME: &str = "gemini-interactions";
+pub(super) const NAME: &str = "gemini-interactions";
 
 /// Error codes that mean a reply was withheld by a content policy.
 const BLOCKED: [&str; 11] = [

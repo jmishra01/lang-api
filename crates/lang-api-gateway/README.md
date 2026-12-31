@@ -13,7 +13,7 @@ OPENAI_API_KEY=... ANTHROPIC_API_KEY=... lang-api-gateway
 In a clone of the repository, `cargo run -p lang-api-gateway` does the same.
 
 It serves `POST /v1/chat/completions` and `POST /v1/responses` (OpenAI), `POST /v1/messages` (Anthropic) and
-`POST /v1beta/models/{model}:generateContent` (Gemini, also under `/v1`), and each can call any
+`POST /v1beta/interactions` and `POST /v1beta/models/{model}:generateContent` (Gemini, also under `/v1`), and each can call any
 provider, named as `provider:model`:
 
 ```console
@@ -24,9 +24,11 @@ curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \
 With an SDK, point its base URL at the gateway: `http://127.0.0.1:4000/v1` for OpenAI's and
 `http://127.0.0.1:4000` for Anthropic's and Google's.
 
-For Gemini clients the gateway offers `generateContent`, which `generate_content` in Google's SDKs
-calls, not the newer Interactions API. Streaming needs `?alt=sse`, and the key goes in
-`x-goog-api-key`, not in the URL.
+Gemini clients can use either of Google's formats: Interactions, or the older `generateContent`, where streaming needs
+`?alt=sse`. The key goes in `x-goog-api-key`, not in the URL.
+
+The gateway keeps no conversations, so an Interactions client sends the whole history each time:
+`previous_interaction_id` is refused, and a reply cannot be fetched again by its id.
 
 | Variable | Meaning |
 |---|---|
@@ -284,10 +286,11 @@ before it crosses a network.
   else there, such as `web_search_options`, `service_tier` and `store`, are refused unless the
   provider's `pass` names them. So is any field the gateway does not know.
 - A field with no common meaning, such as `top_p`, is passed on only to a provider that speaks the
-  client's format (`openai-chat`, `openai` for the Responses API, or `anthropic`), and is refused otherwise. No provider speaks
-  `generateContent`, so Gemini clients always get the refusal, for `safetySettings` and `topP`
+  client's format (`openai-chat`, `openai` for the Responses API, `anthropic`, or `gemini` for Interactions), and is refused
+  otherwise. No provider speaks `generateContent`, so its clients always get the refusal, for `safetySettings` and `topP`
   too.
-- From Gemini requests, thoughts and thought signatures in the history, and the described return
+- Thoughts in an Interactions reply that is streamed are only in the steps of its last event.
+- From `generateContent` requests, thoughts and thought signatures in the history, and the described return
   type of a function, are left out.
 - A Gemini `responseSchema` is closed to other properties. OpenAI also wants every property
   required, and refuses the schema otherwise.

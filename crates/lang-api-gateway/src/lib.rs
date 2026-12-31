@@ -1,5 +1,5 @@
 //! An HTTP server that accepts OpenAI Chat Completions and Responses, Anthropic Messages and Gemini
-//! `generateContent` requests and sends each to the provider named in its `provider:model` string.
+//! `generateContent` and Interactions requests and sends each to the provider named in its `provider:model` string.
 
 pub mod access;
 pub mod cache;
@@ -28,7 +28,9 @@ use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::stream;
-use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAi, OpenAiChat, ServerProtocol, StreamEncoder};
+use lang_api::protocol::{
+    Anthropic, Gemini, GenerateContent, Incoming, OpenAi, OpenAiChat, ServerProtocol, StreamEncoder,
+};
 use lang_api::{Client, Error, Event, EventStream, Part, Request, Usage};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -73,6 +75,8 @@ const HARMLESS: [&str; 18] = [
 ];
 /// The same for the Responses format, whose codec lets only harmless settings into the first three.
 const HARMLESS_RESPONSES: [&str; 4] = ["reasoning", "text", "tools", "truncation"];
+/// The same for the Interactions format, whose codec refuses the settings it does not know.
+const HARMLESS_INTERACTIONS: [&str; 1] = ["generation_config"];
 /// The output, in tokens, that a request is taken to need when it sets no limit.
 const UNSTATED_OUTPUT: u64 = 4096;
 /// The input, in tokens, that an image or a file is taken to be.
@@ -85,6 +89,7 @@ enum Format {
     Responses,
     Anthropic,
     Gemini,
+    Interactions,
 }
 
 impl Format {
@@ -94,11 +99,12 @@ impl Format {
             Self::Responses => Box::new(OpenAi),
             Self::Anthropic => Box::new(Anthropic),
             Self::Gemini => Box::new(GenerateContent),
+            Self::Interactions => Box::new(Gemini),
         }
     }
 
     fn error_body(self, status: StatusCode, message: &str) -> Value {
-        if let Self::Gemini = self {
+        if let Self::Gemini | Self::Interactions = self {
             let kind = match status.as_u16() {
                 401 => "UNAUTHENTICATED",
                 403 => "PERMISSION_DENIED",
@@ -109,7 +115,11 @@ impl Format {
                 500.. => "INTERNAL",
                 _ => "INVALID_ARGUMENT",
             };
-            return json!({ "error": { "code": status.as_u16(), "message": message, "status": kind } });
+            return match self {
+                // The newer format has the name alone, in small letters.
+                Self::Interactions => json!({ "error": { "code": kind.to_ascii_lowercase(), "message": message } }),
+                _ => json!({ "error": { "code": status.as_u16(), "message": message, "status": kind } }),
+            };
         }
         let kind = match status.as_u16() {
             401 => "authentication_error",
@@ -139,15 +149,18 @@ impl Format {
                 "param": null,
                 "sequence_number": sent,
             }),
+            Self::Interactions => json!({ "event_type": "error", "error": body["error"] }),
             _ => body,
         }
     }
 
     fn frame(self, data: &Value) -> Frame {
-        let frame = match (self, data["type"].as_str()) {
-            (Self::Anthropic | Self::Responses, Some(name)) => Frame::default().event(name),
-            _ => Frame::default(),
+        let name = match self {
+            Self::Anthropic | Self::Responses => data["type"].as_str(),
+            Self::Interactions => data["event_type"].as_str(),
+            Self::OpenAi | Self::Gemini => None,
         };
+        let frame = name.map_or_else(Frame::default, |name| Frame::default().event(name));
         frame.data(data.to_string())
     }
 }
@@ -403,6 +416,8 @@ pub fn router(setup: Setup) -> Router {
             "/v1/messages",
             post(|state, headers, request| handle(Format::Anthropic, None, state, headers, request)),
         )
+        .route("/v1/interactions", post(interactions))
+        .route("/v1beta/interactions", post(interactions))
         // A wildcard, since model names may hold slashes.
         .route("/v1/models/{*target}", post(gemini))
         .route("/v1beta/models/{*target}", post(gemini))
@@ -488,6 +503,10 @@ async fn gemini(
         }
         Err(failure) => failure.respond(Format::Gemini),
     }
+}
+
+async fn interactions(state: State<Arc<Gateway>>, headers: HeaderMap, request: HttpRequest) -> Response {
+    handle(Format::Interactions, None, state, headers, request).await
 }
 
 async fn handle(
@@ -956,6 +975,7 @@ fn addressed(
                 // Asking for nothing to be kept is harmless too.
                 let harmless = HARMLESS.contains(&field.as_str())
                     || (spoken == OpenAi.format() && HARMLESS_RESPONSES.contains(&field.as_str()))
+                    || (spoken == Gemini.format() && HARMLESS_INTERACTIONS.contains(&field.as_str()))
                     || (*field == "store" && **value == false);
                 !harmless && !passed.contains(field)
             })
@@ -998,8 +1018,10 @@ fn reply_stream(format: Format, first: Option<Event>, events: Metered, encoder: 
         let (frames, state) = match pushed {
             Ok((data, done)) => {
                 let mut frames: Vec<Frame> = data.iter().map(|data| format.frame(data)).collect();
-                if done && matches!(format, Format::OpenAi) {
-                    frames.push(Frame::default().data("[DONE]"));
+                match format {
+                    Format::OpenAi if done => frames.push(Frame::default().data("[DONE]")),
+                    Format::Interactions if done => frames.push(Frame::default().event("done").data("[DONE]")),
+                    _ => {}
                 }
                 (frames, (!done).then_some((None, events, encoder, sent + data.len())))
             }

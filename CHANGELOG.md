@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The gateway serves Gemini's Interactions API at `POST /v1beta/interactions`, whole and streamed, over any provider.
+- `Gemini` is a `ServerProtocol`, for servers that accept Interactions requests.
 - The gateway writes the spend file in the background, so budgets no longer slow it down when many requests end
   together. If it is stopped or crashes, the costs of the last few hundredths of a second may be missing from the file.
 - Tokens written to OpenAI's cache are read from its replies, over both of its APIs, into `Usage::cache_write_tokens`,
