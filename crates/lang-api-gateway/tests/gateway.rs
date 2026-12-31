@@ -9,7 +9,7 @@ use lang_api_gateway::Setup;
 use lang_api_gateway::access::{Access, Caller, Owner, Who};
 use lang_api_gateway::cache::Cache;
 use lang_api_gateway::guard::{Guardrail, RedactSecrets};
-use lang_api_gateway::routing::{Routing, Target};
+use lang_api_gateway::routing::{Limits, Routing, Target};
 use lang_api_gateway::spend::{Budget, Period, Price, Spend};
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -871,4 +871,58 @@ async fn a_responses_client_keeps_its_settings_at_openai() {
     for field in ["store", "reasoning", "text", "tools"] {
         assert_eq!(sent[field], body[field], "{field}");
     }
+}
+
+/// `any` tries `chat:small`, which takes 100 tokens, before `chat:large`.
+async fn sized(provider: &str) -> String {
+    let mut setup = Setup::new(Client::new().provider_at("chat", OpenAiChat::default(), "secret", provider));
+    let targets = vec![Target::new("chat:small"), Target::new("chat:large")];
+    let limits = Limits {
+        context: 100,
+        output: None,
+    };
+    setup.routing = Routing::new([("any".to_owned(), targets)].into(), Duration::ZERO)
+        .limits([("chat:small".to_owned(), limits)].into());
+    format!("{}/v1/chat/completions", start(setup).await)
+}
+
+#[tokio::test]
+async fn a_long_request_goes_to_a_model_with_room() {
+    let (provider, requests) = serve_each(vec![("200 OK", "", CHAT_REPLY); 4]);
+    let url = sized(&provider).await;
+    let mut long = ask("any");
+    long["messages"][0]["content"] = json!("word ".repeat(100));
+    let mut wordy = ask("any");
+    wordy["max_tokens"] = json!(100);
+    // Alone, it is tried all the same: the size is only a guess.
+    let mut alone = long.clone();
+    alone["model"] = json!("chat:small");
+
+    for body in [ask("any"), long, wordy, alone] {
+        assert_eq!(post(url.clone(), &body).await.status(), 200);
+    }
+
+    let asked: Vec<bool> = requests
+        .join()
+        .unwrap()
+        .iter()
+        .map(|request| request.contains("\"small\""))
+        .collect();
+    assert_eq!(asked, [true, false, false, true]);
+}
+
+#[tokio::test]
+async fn a_failure_is_not_hidden_by_a_model_that_was_too_small() {
+    let (provider, requests) = serve_each(vec![
+        ("503 Service Unavailable", "", r#"{"error":"busy"}"#),
+        ("400 Bad Request", "", r#"{"error":"too long"}"#),
+    ]);
+    let url = sized(&provider).await;
+    let mut long = ask("any");
+    long["messages"][0]["content"] = json!("word ".repeat(100));
+
+    // The client can try again later, which a 400 would tell it not to.
+    assert_eq!(post(url, &long).await.status(), 503);
+    let requests = requests.join().unwrap();
+    assert!(requests[0].contains("\"large\"") && requests[1].contains("\"small\""));
 }

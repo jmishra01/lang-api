@@ -68,7 +68,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 ## 0.5 Gateway controls
 
 - [x] Virtual keys, teams, budgets, rate limits
-- [ ] Model registry with prices and cost tracking
+- [x] Model registry with prices, context limits and cost tracking
 - [x] Caching, guardrails
 - [x] OpenTelemetry GenAI traces and Prometheus metrics
 

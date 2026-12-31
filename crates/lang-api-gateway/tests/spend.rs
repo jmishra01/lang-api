@@ -100,3 +100,41 @@ fn what_was_spent_is_kept_in_the_file() {
     assert!(spend(Some(file.clone()), Period::Day).restore().is_err());
     std::fs::remove_file(file).unwrap();
 }
+
+/// Two keys send the same request, then the output price doubles and one of them sends it again.
+#[test]
+fn a_new_price_does_not_change_what_was_spent() {
+    let file = std::env::temp_dir().join(format!("lang-api-spend-price-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let at = |output| {
+        let price = Price {
+            input: 2.0,
+            output,
+            ..Price::default()
+        };
+        let spend = Spend::new([("a:m".to_owned(), price)].into(), [].into(), Some(file.clone()));
+        spend.restore().unwrap();
+        spend
+    };
+    let key = |name: &str| Who {
+        key: Some(name.into()),
+        team: Some("research".into()),
+    };
+    let mut usage = Usage::default();
+    (usage.input_tokens, usage.output_tokens) = (1000, 100);
+    let yesterday = noon() - Duration::from_secs(24 * 3600);
+
+    let before = at(8.0);
+    assert_eq!(before.record(&key("one"), "a:m", usage, yesterday), Some(0.0028));
+    assert_eq!(before.record(&key("two"), "a:m", usage, yesterday), Some(0.0028));
+
+    // Prices are read when the gateway starts, so a new one comes with a restart.
+    let after = at(16.0);
+    let month = |owner| after.spent(&owner, Period::Month, noon());
+    assert!((month(Owner::Team("research".into())) - 0.0056).abs() < 1e-9);
+    assert_eq!(after.record(&key("one"), "a:m", usage, noon()), Some(0.0036));
+    assert!((month(Owner::Key("one".into())) - 0.0064).abs() < 1e-9);
+    assert!((month(Owner::Key("two".into())) - 0.0028).abs() < 1e-9);
+    assert!((month(Owner::Team("research".into())) - 0.0092).abs() < 1e-9);
+    std::fs::remove_file(file).unwrap();
+}

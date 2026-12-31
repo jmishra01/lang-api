@@ -30,6 +30,9 @@ fn providers_and_aliases_are_read() {
         fast = "local:llama3.2:1b"
         spread = [{ model = "work:a", weight = 2 }, "local:b"]
 
+        [limits."work:a"]
+        context = 100
+
         [routing]
         cooldown_seconds = 5
 
@@ -69,6 +72,7 @@ fn providers_and_aliases_are_read() {
 
     assert_eq!(client.protocol_of("work:m").unwrap(), "anthropic-messages");
     assert_eq!(routing.targets("fast"), [Target::new("local:llama3.2:1b")]);
+    assert!(routing.has_room("work:a", 90, 10) && !routing.has_room("work:a", 90, 11));
     let spread = routing.targets("spread");
     assert_eq!((spread[0].weight, spread[1].weight), (Some(2), None));
     let now = Instant::now();
@@ -112,6 +116,11 @@ fn mistakes_are_reported() {
     assert!(error(&format!("{gated}budget = {{ usd = 0, per = \"day\" }}")).contains("above 0"));
     let price = format!("{provider}key_env = \"KEY\"\n[prices.\"a:m\"]\noutput = 1\n");
     assert!(error(&format!("{price}input = -1")).contains("below 0"));
+
+    let limits = format!("{provider}key_env = \"KEY\"\n[limits.");
+    assert!(error(&format!("{limits}\"a:m\"]\ncontext = 0")).contains("above 0"));
+    assert!(error(&format!("{limits}\"a:m\"]\ncontext = 1\noutput = 0")).contains("above 0"));
+    assert!(error(&format!("{limits}fast]\ncontext = 1")).contains("fast"));
 
     let cache = format!("{provider}key_env = \"KEY\"\n[cache]\n");
     assert!(error(&format!("{cache}ttl_seconds = 0")).contains("above 0"));

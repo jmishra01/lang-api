@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
+
 /// How long a target that failed is passed over, unless set otherwise.
 pub const COOLDOWN: Duration = Duration::from_secs(30);
 
@@ -24,11 +26,22 @@ impl Target {
     }
 }
 
+/// How many tokens one `provider:model` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    /// Input and output together.
+    pub context: u64,
+    /// Output alone, if there is less room for it.
+    pub output: Option<u64>,
+}
+
 /// The names a gateway knows, and what it remembers about their targets.
 #[derive(Debug)]
 pub struct Routing {
     models: HashMap<String, Vec<Target>>,
     cooldown: Duration,
+    limits: HashMap<String, Limits>,
     memory: Mutex<Memory>,
 }
 
@@ -51,8 +64,23 @@ impl Routing {
         Self {
             models,
             cooldown,
+            limits: HashMap::new(),
             memory: Mutex::default(),
         }
+    }
+
+    /// Sets the limits of each `provider:model` that has any.
+    #[must_use]
+    pub fn limits(mut self, limits: HashMap<String, Limits>) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Whether a `provider:model` has room for that many tokens, as far as is known.
+    pub fn has_room(&self, model: &str, input: u64, output: u64) -> bool {
+        self.limits.get(model).is_none_or(|limits| {
+            input.saturating_add(output) <= limits.context && limits.output.is_none_or(|most| output <= most)
+        })
     }
 
     /// The targets behind a name, empty for a name that is not one.
