@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 - 2026-12-31
 
 - The gateway serves Gemini's Interactions API at `POST /v1beta/interactions`, whole and streamed, over any provider.
 - `Gemini` is a `ServerProtocol`, for servers that accept Interactions requests.
