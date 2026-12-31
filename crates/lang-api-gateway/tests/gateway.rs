@@ -4,7 +4,7 @@
 mod server;
 
 use lang_api::Client;
-use lang_api::protocol::{Anthropic, OpenAiChat};
+use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat};
 use lang_api_gateway::Setup;
 use lang_api_gateway::access::{Access, Caller, Owner, Who};
 use lang_api_gateway::cache::Cache;
@@ -805,4 +805,70 @@ async fn without_named_readers_only_a_lone_key_reads_metrics() {
     };
 
     assert_eq!((read(&["a"]).await, read(&["a", "b"]).await), (200, 403));
+}
+
+#[tokio::test]
+async fn a_responses_client_reaches_another_provider() {
+    let (provider, requests) = serve_each(vec![
+        ("200 OK", "", CHAT_REPLY),
+        ("200 OK", "", CLAUDE_STREAM),
+        ("200 OK", "", "data: {\"type\":\"ping\"}\n\n"),
+    ]);
+    let url = format!("{}/responses", gateway(&provider, None).await);
+    // What OpenAI's own clients like to send, none of which changes the reply.
+    let mut body = json!({
+        "model": "chat:m", "input": "hi", "store": false, "prompt_cache_key": "k",
+        "include": ["reasoning.encrypted_content"], "parallel_tool_calls": true
+    });
+
+    let reply = json_of(post(url.clone(), &body).await).await;
+    body["model"] = json!("claude:m");
+    body["stream"] = json!(true);
+    let stream = post(url.clone(), &body).await.text().await.unwrap();
+    let broken = post(url.clone(), &body).await.text().await.unwrap();
+    body["previous_response_id"] = json!("resp_1");
+    let stateful = post(url, &body).await;
+
+    assert_eq!(reply["object"], "response");
+    assert_eq!(reply["output"][0]["content"][0]["text"], "hello");
+    assert_eq!(reply["usage"]["total_tokens"], 3);
+    assert!(stream.starts_with("event: response.created\n"), "{stream}");
+    assert!(
+        stream.contains("event: response.completed\n") && !stream.contains("[DONE]"),
+        "{stream}"
+    );
+    assert!(broken.starts_with("event: error\n"), "{broken}");
+    assert!(
+        broken.contains("\"type\":\"error\"") && broken.contains("\"sequence_number\":0"),
+        "{broken}"
+    );
+    assert_eq!(stateful.status(), 400);
+    assert!(message_of(stateful).await.contains("previous_response_id"));
+    assert!(!requests.join().unwrap()[0].contains("prompt_cache_key"));
+}
+
+#[tokio::test]
+async fn a_responses_client_keeps_its_settings_at_openai() {
+    const REPLY: &str = r#"{"id":"r","model":"m","status":"completed","output":[{"type":"reasoning","id":"rs"},{"type":"message","content":[{"type":"output_text","text":"hello"}]}],"usage":{}}"#;
+    let (provider, requests) = serve_each(vec![("200 OK", "", REPLY)]);
+    let client = Client::new().provider_at("openai", OpenAi, "secret", &provider);
+    let url = format!("{}/v1/responses", start(Setup::new(client)).await);
+    let mut body = json!({
+        "model": "openai:m", "input": "hi", "store": false, "reasoning": { "effort": "low", "summary": "auto" },
+        "text": { "verbosity": "low" },
+        "tools": [{ "type": "function", "name": "f", "parameters": { "type": "object" }, "strict": true }]
+    });
+
+    let reply = json_of(post(url.clone(), &body).await).await;
+    body["previous_response_id"] = json!("resp_1");
+    let stateful = post(url, &body).await;
+
+    assert_eq!(reply["output"][0]["type"], "reasoning");
+    assert_eq!(stateful.status(), 400);
+    let request = requests.join().unwrap().remove(0);
+    assert!(request.starts_with("POST /v1/responses"));
+    let sent: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    for field in ["store", "reasoning", "text", "tools"] {
+        assert_eq!(sent[field], body[field], "{field}");
+    }
 }
