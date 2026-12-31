@@ -89,4 +89,4 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 ## 1.0
 
 - [x] API review and semver guarantee
-- [ ] Docs, security review, published benchmarks
+- [x] Docs, security review, published benchmarks

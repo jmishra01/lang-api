@@ -91,6 +91,7 @@ fn what_was_spent_is_kept_in_the_file() {
     let first = spend(Some(file.clone()), Period::Day);
     first.restore().unwrap();
     first.record(&who(), "a:m", usage(), noon());
+    drop(first);
     let second = spend(Some(file.clone()), Period::Day);
     second.restore().unwrap();
     let team = Owner::Team("research".into());
@@ -98,6 +99,53 @@ fn what_was_spent_is_kept_in_the_file() {
 
     std::fs::write(&file, "not what was written").unwrap();
     assert!(spend(Some(file.clone()), Period::Day).restore().is_err());
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn the_file_is_written_while_the_gateway_runs() {
+    let file = std::env::temp_dir().join(format!("lang-api-spend-runs-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let spend = spend(Some(file.clone()), Period::Day);
+    spend.restore().unwrap();
+
+    // The second change comes after a write, not before the first.
+    for total in ["6400000", "12800000"] {
+        spend.record(&who(), "a:m", usage(), noon());
+        let start = std::time::Instant::now();
+        while !std::fs::read_to_string(&file).unwrap().contains(total) {
+            assert!(start.elapsed() < Duration::from_secs(10), "{total} was not saved");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    drop(spend);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn nothing_is_lost_when_many_requests_end_together() {
+    let file = std::env::temp_dir().join(format!("lang-api-spend-many-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let first = spend(Some(file.clone()), Period::Day);
+    first.restore().unwrap();
+
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    first.record(&who(), "a:m", usage(), noon());
+                }
+            });
+        }
+    });
+    drop(first);
+
+    let second = spend(Some(file.clone()), Period::Day);
+    second.restore().unwrap();
+    let team = Owner::Team("research".into());
+    assert!((second.spent(&team, Period::Day, noon()) - 4000.0 * 0.0064).abs() < 1e-6);
+    drop(second);
     std::fs::remove_file(file).unwrap();
 }
 
@@ -129,6 +177,7 @@ fn a_new_price_does_not_change_what_was_spent() {
     assert_eq!(before.record(&key("two"), "a:m", usage, yesterday), Some(0.0028));
 
     // Prices are read when the gateway starts, so a new one comes with a restart.
+    drop(before);
     let after = at(16.0);
     let month = |owner| after.spent(&owner, Period::Month, noon());
     assert!((month(Owner::Team("research".into())) - 0.0056).abs() < 1e-9);
@@ -136,5 +185,6 @@ fn a_new_price_does_not_change_what_was_spent() {
     assert!((month(Owner::Key("one".into())) - 0.0064).abs() < 1e-9);
     assert!((month(Owner::Key("two".into())) - 0.0028).abs() < 1e-9);
     assert!((month(Owner::Team("research".into())) - 0.0092).abs() < 1e-9);
+    drop(after);
     std::fs::remove_file(file).unwrap();
 }

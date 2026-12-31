@@ -2,7 +2,8 @@
 
 An HTTP server in front of the providers of [`lang-api`](https://github.com/jmishra01/lang-api).
 An early release. New to it? Start with the [guide](https://github.com/jmishra01/lang-api/blob/main/docs/gateway.md);
-this page is the reference.
+this page is the reference. What it adds to a request is in the
+[benchmarks](https://github.com/jmishra01/lang-api/blob/main/docs/benchmarks.md).
 
 ```console
 OPENAI_API_KEY=... ANTHROPIC_API_KEY=... cargo run -p lang-api-gateway
@@ -148,6 +149,8 @@ A budget is not an exact ceiling:
   one can go over, by more if it had no `max_tokens`. One that comes when the rest is set aside gets
   status 429, and can be sent again once others have ended.
 - A request that fails partway, or whose provider reports no usage, is not counted.
+- The file is written just after requests end. When the gateway is stopped or crashes, the costs of the last few
+  hundredths of a second may be missing from it.
 - Fields allowed with `pass` can cost more than the tokens that are counted.
 
 A caller with a budget or a list of models cannot use Anthropic's `fallbacks`, which would move

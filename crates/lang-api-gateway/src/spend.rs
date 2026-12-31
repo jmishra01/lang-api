@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lang_api::Usage;
@@ -13,6 +14,8 @@ use crate::access::{Owner, Who};
 
 /// Money is counted in billionths of a dollar.
 const DOLLAR: f64 = 1e9;
+/// Time between two writes of the file. The requests that end in it share the second one.
+const BETWEEN_WRITES: Duration = Duration::from_millis(10);
 
 /// Dollars per million tokens of one `provider:model`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -63,10 +66,11 @@ pub struct Budget {
 pub struct Spend {
     prices: HashMap<String, Price>,
     budgets: HashMap<Owner, Budget>,
-    file: Option<PathBuf>,
-    totals: Mutex<BTreeMap<String, Totals>>,
-    /// What the running requests of each budget may still cost. Locked before `totals` where both
-    /// are.
+    book: Arc<Book>,
+    /// Keeps the file up to date, if there is one.
+    writer: Option<Writer>,
+    /// What the running requests of each budget may still cost. Locked before the book where
+    /// both are.
     held: Mutex<HashMap<Owner, u64>>,
 }
 
@@ -109,14 +113,94 @@ struct Totals {
     in_month: u64,
 }
 
+/// What has been spent, and whether the file has it yet.
+#[derive(Default)]
+struct Book {
+    page: Mutex<Page>,
+    /// Told when a page changes.
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Page {
+    totals: BTreeMap<String, Totals>,
+    unsaved: bool,
+    closing: bool,
+}
+
+impl Book {
+    fn open(&self) -> MutexGuard<'_, Page> {
+        self.page.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes the file after each change until the book is closed, and once more then if anything is unsaved.
+    fn keep(&self, file: &Path) {
+        let mut page = self.open();
+        loop {
+            page = self
+                .changed
+                .wait_while(page, |page| !page.unsaved && !page.closing)
+                .unwrap_or_else(PoisonError::into_inner);
+            if !page.unsaved {
+                return;
+            }
+            page.unsaved = false;
+            let totals = page.totals.clone();
+            // Requests go on while the file is written.
+            drop(page);
+            if let Err(error) = save(file, &totals) {
+                eprintln!("could not save what was spent: {error}");
+            }
+            page = self
+                .changed
+                .wait_timeout_while(self.open(), BETWEEN_WRITES, |page| !page.closing)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// The thread that writes the file. Dropping it waits until all is saved.
+struct Writer {
+    file: PathBuf,
+    book: Arc<Book>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Writer {
+    fn start(file: PathBuf, book: Arc<Book>) -> Self {
+        let thread = std::thread::spawn({
+            let (file, book) = (file.clone(), book.clone());
+            move || book.keep(&file)
+        });
+        Self {
+            file,
+            book,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.book.open().closing = true;
+        self.book.changed.notify_one();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 impl Spend {
-    /// With a `file`, what is spent is kept there.
+    /// With a `file`, what is spent is kept there. It is written just after a request ends, and once more when this is
+    /// dropped.
     pub fn new(prices: HashMap<String, Price>, budgets: HashMap<Owner, Budget>, file: Option<PathBuf>) -> Self {
+        let book = Arc::<Book>::default();
         Self {
             prices,
             budgets,
-            file,
-            totals: Mutex::default(),
+            writer: file.map(|file| Writer::start(file, book.clone())),
+            book,
             held: Mutex::default(),
         }
     }
@@ -128,17 +212,17 @@ impl Spend {
     /// The file cannot be read or written, or does not hold what was written to it. Starting
     /// from nothing then would give every budget away again.
     pub fn restore(&self) -> Result<(), String> {
-        let Some(file) = &self.file else {
+        let Some(Writer { file, .. }) = &self.writer else {
             return Ok(());
         };
         let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
-        let mut totals = self.totals.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut page = self.book.open();
         match std::fs::read(file) {
-            Ok(bytes) => *totals = serde_json::from_slice(&bytes).map_err(|error| failed(&error))?,
+            Ok(bytes) => page.totals = serde_json::from_slice(&bytes).map_err(|error| failed(&error))?,
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(failed(&error)),
         }
-        self.save(&totals).map_err(|error| failed(&error))
+        save(file, &page.totals).map_err(|error| failed(&error))
     }
 
     /// Whether a budget holds for the caller, so that each of its requests needs a price.
@@ -195,8 +279,8 @@ impl Spend {
 
     /// Dollars spent by a key or team in the current period.
     pub fn spent(&self, owner: &Owner, per: Period, now: SystemTime) -> f64 {
-        let totals = self.totals.lock().unwrap_or_else(PoisonError::into_inner);
-        let totals = totals.get(&name(owner)).copied().unwrap_or_default();
+        let page = self.book.open();
+        let totals = page.totals.get(&name(owner)).copied().unwrap_or_default();
         let (day, month) = calendar(now);
         let spent = match per {
             Period::Day if totals.day == day => totals.in_day,
@@ -213,19 +297,21 @@ impl Spend {
             return None;
         }
         let cost = self.prices.get(model).map(|price| price.of(usage));
-        eprintln!(
-            "spend key={} team={} model={model} input={} output={} usd={}",
+        // Printed whole, since each piece of a message to standard error is a write of its own.
+        let line = format!(
+            "spend key={} team={} model={model} input={} output={} usd={}\n",
             who.key.as_deref().unwrap_or("-"),
             who.team.as_deref().unwrap_or("-"),
             usage.input_tokens,
             usage.output_tokens,
             cost.map_or_else(|| "unknown".to_owned(), |cost| format!("{:.6}", cost as f64 / DOLLAR)),
         );
+        eprint!("{line}");
         let cost = cost?;
         let (day, month) = calendar(now);
-        let mut totals = self.totals.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut page = self.book.open();
         for owner in who.owners() {
-            let totals = totals.entry(name(&owner)).or_default();
+            let totals = page.totals.entry(name(&owner)).or_default();
             if totals.day != day {
                 (totals.day, totals.in_day) = (day, 0);
             }
@@ -235,21 +321,18 @@ impl Spend {
             totals.in_day = totals.in_day.saturating_add(cost);
             totals.in_month = totals.in_month.saturating_add(cost);
         }
-        if let Err(error) = self.save(&totals) {
-            eprintln!("could not save what was spent: {error}");
-        }
+        page.unsaved = true;
+        drop(page);
+        self.book.changed.notify_one();
         Some(cost as f64 / DOLLAR)
     }
+}
 
-    /// Written aside and moved into place, so that the file is never left half written.
-    fn save(&self, totals: &BTreeMap<String, Totals>) -> std::io::Result<()> {
-        let Some(file) = &self.file else {
-            return Ok(());
-        };
-        let aside = file.with_extension("tmp");
-        std::fs::write(&aside, serde_json::to_vec_pretty(totals)?)?;
-        std::fs::rename(aside, file)
-    }
+/// Written aside and moved into place, so that the file is never left half written.
+fn save(file: &Path, totals: &BTreeMap<String, Totals>) -> std::io::Result<()> {
+    let aside = file.with_extension("tmp");
+    std::fs::write(&aside, serde_json::to_vec_pretty(totals)?)?;
+    std::fs::rename(aside, file)
 }
 
 fn name(owner: &Owner) -> String {

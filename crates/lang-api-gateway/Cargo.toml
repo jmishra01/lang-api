@@ -31,3 +31,9 @@ tokio = { workspace = true, features = ["full"] }
 [features]
 # Traces of each model call, sent over OTLP.
 otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp"]
+
+# `cargo test` runs it with a few requests, to see that it still works.
+[[bench]]
+name = "overhead"
+harness = false
+test = true
