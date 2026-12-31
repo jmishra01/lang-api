@@ -37,7 +37,7 @@ The gateway keeps no conversations, so an Interactions client sends the whole hi
 
 ## Container
 
-Each version is published as `ghcr.io/jmishra01/lang-api-gateway`, for example with the tag `0.3.1`.
+Each version is published as `ghcr.io/jmishra01/lang-api-gateway`, for example with the tag `0.3.2`.
 To build it yourself:
 
 ```console

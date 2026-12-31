@@ -25,7 +25,7 @@
 
 <section class="wrap" id="how">
   <h2>How it works</h2>
-  <p>Each wire format has one codec between it and a set of shared types. The library runs a codec forwards to call a provider. The gateway runs codecs backwards to accept requests. OpenAI and Anthropic each use one codec both ways; Gemini has a format for each direction. N client formats and M providers need N + M codecs, not N &times; M converters.</p>
+  <p>Each wire format has one codec between it and a set of shared types. The library runs a codec forwards to call a provider. The gateway runs codecs backwards to accept requests. Each codec runs both ways, and one more serves clients of Google's older format. N client formats and M providers need N + M codecs, not N &times; M converters.</p>
 
   <figure class="flow">
     <ol>
@@ -35,6 +35,7 @@
           <li>OpenAI Responses</li>
           <li>OpenAI Chat Completions</li>
           <li>Anthropic Messages</li>
+          <li>Gemini Interactions</li>
           <li>Gemini <code>generateContent</code></li>
         </ul>
       </li>

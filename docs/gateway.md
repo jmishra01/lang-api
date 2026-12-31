@@ -214,7 +214,7 @@ docker run --rm -p 127.0.0.1:4000:4000 \
   -v "$PWD/gateway.toml:/gateway.toml:ro" -e LANG_API_GATEWAY_CONFIG=/gateway.toml \
   -v "$PWD/data:/data" \
   -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -e WEB_KEY -e BATCH_KEY -e METRICS_KEY \
-  ghcr.io/jmishra01/lang-api-gateway:0.3.1
+  ghcr.io/jmishra01/lang-api-gateway:0.3.2
 ```
 
 For budgets, set `file = "/data/spend.json"`, so that what was spent outlives the container. The gateway runs as user
