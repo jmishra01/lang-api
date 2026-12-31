@@ -8,5 +8,24 @@
 </head>
 <body>
   <div style="display: contents">%sveltekit.body%</div>
+  <script>
+    // Copy buttons for code. The pages need no other JavaScript.
+    if (navigator.clipboard) {
+      for (const pre of document.querySelectorAll('pre')) {
+        const box = document.createElement('div');
+        box.className = 'code';
+        pre.replaceWith(box);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Copy';
+        button.onclick = async () => {
+          await navigator.clipboard.writeText(pre.textContent);
+          button.textContent = 'Copied';
+          setTimeout(() => (button.textContent = 'Copy'), 1500);
+        };
+        box.append(pre, button);
+      }
+    }
+  </script>
 </body>
 </html>
