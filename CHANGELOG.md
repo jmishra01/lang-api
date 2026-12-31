@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-31
 
 - The gateway serves OpenAI's Responses API at `POST /v1/responses`, whole and streamed, over any provider.
 - `OpenAi` is a `ServerProtocol`, for servers that accept Responses requests.

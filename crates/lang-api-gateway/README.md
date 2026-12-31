@@ -30,7 +30,7 @@ calls, not the newer Interactions API. Streaming needs `?alt=sse`, and the key g
 
 ## Container
 
-Each version is published as `ghcr.io/jmishra01/lang-api-gateway`, for example with the tag `0.3.0`.
+Each version is published as `ghcr.io/jmishra01/lang-api-gateway`, for example with the tag `0.3.1`.
 To build it yourself:
 
 ```console
