@@ -101,7 +101,7 @@ fn reply(message: Value, finish: &str) -> Response {
         .decode(json!({
             "id": "c", "model": "answered",
             "choices": [{ "message": message, "finish_reason": finish }],
-            "usage": { "prompt_tokens": 7, "completion_tokens": 3, "prompt_tokens_details": { "cached_tokens": 2 } }
+            "usage": { "prompt_tokens": 7, "completion_tokens": 3, "prompt_tokens_details": { "cached_tokens": 2, "cache_write_tokens": 4 } }
         }))
         .unwrap()
 }

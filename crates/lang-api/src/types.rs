@@ -384,10 +384,11 @@ pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_input_tokens: u64,
-    /// Input tokens written to the provider's cache, which Anthropic charges more for. Other
-    /// providers do not report them.
+    /// Input tokens written to the provider's cache, which Anthropic and OpenAI charge more for.
+    /// Gemini does not report them.
     pub cache_write_tokens: u64,
-    /// Those of [`Usage::cache_write_tokens`] that are kept for an hour, which cost more still.
+    /// Those of [`Usage::cache_write_tokens`] that are kept for longer, which cost more still:
+    /// an hour at Anthropic, 12 hours at OpenAI.
     pub cache_write_hour_tokens: u64,
 }
 

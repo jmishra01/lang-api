@@ -22,7 +22,8 @@ fn openai_reply() -> Value {
             { "type": "reasoning", "id": "rs_1", "summary": [] },
             { "type": "function_call", "call_id": "call_1", "name": "weather", "arguments": "{\"city\":\"Pune\"}" }
         ],
-        "usage": { "input_tokens": 30, "output_tokens": 5, "input_tokens_details": { "cached_tokens": 10 } }
+        "usage": { "input_tokens": 30, "output_tokens": 5, "input_tokens_details": { "cached_tokens": 10,
+            "cache_write_tokens": 5, "cache_write_tokens_details": { "ttl_30m_tokens": 2, "ttl_12h_tokens": 3 } } }
     })
 }
 
@@ -228,7 +229,7 @@ fn chat_reply() -> Value {
             "tool_calls": [{ "id": "call_1", "type": "function",
                 "function": { "name": "weather", "arguments": "{\"city\":\"Pune\"}" } }]
         } }],
-        "usage": { "prompt_tokens": 30, "completion_tokens": 5, "prompt_tokens_details": { "cached_tokens": 10 } }
+        "usage": { "prompt_tokens": 30, "completion_tokens": 5, "prompt_tokens_details": { "cached_tokens": 10, "cache_write_tokens": 5 } }
     })
 }
 
@@ -238,7 +239,9 @@ fn chat_decodes_to_the_shared_meaning() {
 
     assert_eq!(response.finish, FinishReason::ToolCalls);
     assert_eq!(response.text(), "Checking.");
-    assert_eq!(response.usage, usage(30, 5, 10));
+    let mut expected = usage(30, 5, 10);
+    expected.cache_write_tokens = 5;
+    assert_eq!(response.usage, expected);
 }
 
 #[test]
@@ -759,10 +762,14 @@ fn what_a_declining_model_left_half_done_is_dropped() {
 }
 
 #[test]
-fn anthropic_says_what_was_written_to_its_cache() {
-    let usage = Anthropic.decode(anthropic_reply()).unwrap().usage;
-
-    assert_eq!((usage.cache_write_tokens, usage.cache_write_hour_tokens), (5, 3));
+fn replies_say_what_was_written_to_the_cache() {
+    for response in [
+        Anthropic.decode(anthropic_reply()).unwrap(),
+        OpenAi.decode(openai_reply()).unwrap(),
+    ] {
+        let usage = response.usage;
+        assert_eq!((usage.cache_write_tokens, usage.cache_write_hour_tokens), (5, 3));
+    }
 }
 
 fn usage(input: u64, output: u64, cached: u64) -> Usage {

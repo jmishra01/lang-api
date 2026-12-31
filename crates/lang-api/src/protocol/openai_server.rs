@@ -470,7 +470,14 @@ fn finished(id: &str, created: u64, response: &Response, output: &[Value]) -> Va
     let reasoning = &response.raw["usage"]["output_tokens_details"]["reasoning_tokens"];
     body["usage"] = json!({
         "input_tokens": usage.input_tokens,
-        "input_tokens_details": { "cached_tokens": usage.cached_input_tokens },
+        "input_tokens_details": {
+            "cached_tokens": usage.cached_input_tokens,
+            "cache_write_tokens": usage.cache_write_tokens,
+            "cache_write_tokens_details": {
+                "ttl_30m_tokens": usage.cache_write_tokens.saturating_sub(usage.cache_write_hour_tokens),
+                "ttl_12h_tokens": usage.cache_write_hour_tokens,
+            },
+        },
         "output_tokens": usage.output_tokens,
         "output_tokens_details": { "reasoning_tokens": reasoning.as_u64().unwrap_or(0) },
         "total_tokens": usage.input_tokens + usage.output_tokens,

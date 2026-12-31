@@ -132,10 +132,11 @@ pub struct Price {
     pub output: f64,
     /// For input read from the provider's cache; the same as `input` if not set.
     pub cached_input: Option<f64>,
-    /// For input written to the provider's cache; 1.25 times `input`, as Anthropic charges, if not
-    /// set.
+    /// For input written to the provider's cache; 1.25 times `input`, as Anthropic and
+    /// OpenAI charge, if not set.
     pub cache_write: Option<f64>,
-    /// The same for input kept there for an hour; twice `input` if not set.
+    /// The same for input kept there for longer; twice `input`, as Anthropic charges for an hour,
+    /// if not set. OpenAI charges 2.5 times `input` for 12 hours.
     pub cache_write_hour: Option<f64>,
 }
 

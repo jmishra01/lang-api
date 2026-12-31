@@ -4,6 +4,13 @@
 
 - The gateway writes the spend file in the background, so budgets no longer slow it down when many requests end
   together. If it is stopped or crashes, the costs of the last few hundredths of a second may be missing from the file.
+- Tokens written to OpenAI's cache are read from its replies, over both of its APIs, into `Usage::cache_write_tokens`,
+  and those kept for 12 hours into `Usage::cache_write_hour_tokens`. The gateway and the agent's `Price` now count
+  them at the cache write prices, no longer as other input, so costs and budgets go up where OpenAI's cache is written.
+- The gateway's `cache_write_hour` is 2.5 times the input price for OpenAI's Responses API if not set, as OpenAI
+  charges for 12 hours.
+- `long_prompt` on a gateway price: the input tokens above which a whole request costs more.
+- Servers report cache writes to clients in OpenAI's formats too.
 
 ## 0.3.1 - 2026-12-31
 

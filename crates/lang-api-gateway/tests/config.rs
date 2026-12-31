@@ -1,9 +1,10 @@
 //! Reading the gateway's config file.
 
-use lang_api_gateway::access::Refusal;
+use lang_api::Usage;
+use lang_api_gateway::access::{Refusal, Who};
 use lang_api_gateway::config::load;
 use lang_api_gateway::routing::Target;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 fn env(name: &str) -> Option<String> {
     (name == "KEY").then(|| "secret".to_owned())
@@ -105,6 +106,34 @@ fn the_file_in_the_guide_loads() {
 }
 
 #[test]
+fn unset_cache_write_prices_are_those_of_the_provider() {
+    let provider = |name: &str, api: &str| {
+        format!(
+            "[providers.{name}]\napi = \"{api}\"\nkey_env = \"KEY\"\n\
+             [prices.\"{name}:m\"]\ninput = 1\noutput = 0\nlong_prompt = 2000000\n"
+        )
+    };
+    let text = provider("a", "anthropic") + &provider("o", "openai");
+    let set = text.clone() + "cache_write = 3\ncache_write_hour = 4\n";
+    // A million tokens written for the usual time, and a million for longer.
+    let mut usage = Usage::default();
+    (usage.input_tokens, usage.cache_write_tokens) = (2_000_000, 2_000_000);
+    usage.cache_write_hour_tokens = 1_000_000;
+    let who = Who { key: None, team: None };
+    let cost = |text: &str, model: &str, usage| {
+        let spend = load(text, env).unwrap().spend;
+        spend.record(&who, model, usage, SystemTime::now())
+    };
+
+    assert_eq!(cost(&text, "a:m", usage), Some(3.25));
+    assert_eq!(cost(&text, "o:m", usage), Some(3.75));
+    assert_eq!(cost(&set, "o:m", usage), Some(7.0));
+    // One token more makes it a long prompt.
+    usage.input_tokens += 1;
+    assert_eq!(cost(&text, "o:m", usage), Some(7.500002));
+}
+
+#[test]
 fn mistakes_are_reported() {
     let provider = "[providers.a]\napi = \"openai\"\n";
 
@@ -136,6 +165,7 @@ fn mistakes_are_reported() {
     assert!(error(&format!("{gated}budget = {{ usd = 0, per = \"day\" }}")).contains("above 0"));
     let price = format!("{provider}key_env = \"KEY\"\n[prices.\"a:m\"]\noutput = 1\n");
     assert!(error(&format!("{price}input = -1")).contains("below 0"));
+    assert!(error(&format!("{price}input = 1\nlong_prompt = 0")).contains("long_prompt must be above 0"));
 
     let limits = format!("{provider}key_env = \"KEY\"\n[limits.");
     assert!(error(&format!("{limits}\"a:m\"]\ncontext = 0")).contains("above 0"));

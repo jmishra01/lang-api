@@ -125,8 +125,11 @@ budgets. No prices are built in.
 input = 0.15                    # dollars per million tokens
 output = 0.60
 cached_input = 0.075            # optional; the input price otherwise
-# cache_write and cache_write_hour, for input written to Anthropic's cache, are 1.25 and 2 times
-# the input price if not set
+# cache_write, for input written to the provider's cache, is 1.25 times the input price if not set.
+# cache_write_hour, for input kept there for longer, is 2 times (Anthropic, an hour) or 2.5 times
+# (OpenAI's Responses API, 12 hours).
+# long_prompt = 272000          # a request with more input tokens than this costs 2 times as much
+                                # for all its input and 1.5 times for its output; off if not set
 
 [spend]
 file = "spend.json"             # required for budgets
@@ -151,6 +154,10 @@ A budget is not an exact ceiling:
 - A request that fails partway, or whose provider reports no usage, is not counted.
 - The file is written just after requests end. When the gateway is stopped or crashes, the costs of the last few
   hundredths of a second may be missing from it.
+- Prices do not change with the length of the prompt unless `long_prompt` is set. OpenAI charges more above 272,000
+  input tokens for some models, such as `gpt-6-luna`; the model's page says so.
+- The cache write prices are those of OpenAI's models from GPT-5.6 on. Its earlier models charge nothing extra: give
+  them a `cache_write` equal to `input`, so that any writes they report are not over-counted.
 - Fields allowed with `pass` can cost more than the tokens that are counted.
 
 A caller with a budget or a list of models cannot use Anthropic's `fallbacks`, which would move
