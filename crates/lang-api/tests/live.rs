@@ -18,7 +18,9 @@
 
 mod common;
 
-use lang_api::{Cache, Client, Effort, Event, Fallback, FinishReason, Message, Part, Request, Response, Role, Source};
+use lang_api::{
+    Cache, Client, Effort, EmbedRequest, Event, Fallback, FinishReason, Message, Part, Request, Response, Role, Source,
+};
 
 fn model(provider: &str, variable: &str, default: &str) -> String {
     let name = std::env::var(variable).unwrap_or_else(|_| default.to_owned());
@@ -302,4 +304,47 @@ async fn anthropic_fallback() {
     let model = model("anthropic", "ANTHROPIC_FALLBACK_MODEL", "claude-sonnet-5-6");
     let request = common::text(&model).fallback(Fallback::Default);
     Client::from_env().send(&request).await.unwrap();
+}
+
+/// Texts that mean the same are closer to each other than to one that does not.
+async fn embed(model: &str) {
+    let texts = [
+        "A cat sat on the mat.",
+        "A kitten was sitting on a rug.",
+        "Interest rates rose again.",
+    ];
+    let reply = Client::from_env()
+        .embed(&EmbedRequest::new(model).texts(texts))
+        .await
+        .unwrap();
+
+    let closeness = |a: usize, b: usize| {
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+        let (a, b) = (&reply.vectors[a], &reply.vectors[b]);
+        dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
+    };
+    assert!(closeness(0, 1) > closeness(0, 2) && closeness(0, 1) > closeness(1, 2));
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_embed() {
+    embed(&model("openai", "OPENAI_EMBED_MODEL", "text-embedding-3-small")).await;
+    let short = EmbedRequest::new("openai:text-embedding-3-small")
+        .text("hi")
+        .dimensions(8);
+    let reply = Client::from_env().embed(&short).await.unwrap();
+    assert_eq!(reply.vectors[0].len(), 8);
+    assert!(reply.usage.input_tokens > 0 && reply.rate_limit.requests_remaining.is_some());
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn openai_chat_embed() {
+    embed(&model(
+        "openai-chat",
+        "OPENAI_CHAT_EMBED_MODEL",
+        "text-embedding-3-small",
+    ))
+    .await;
 }

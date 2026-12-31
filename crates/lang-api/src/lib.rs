@@ -28,11 +28,14 @@
 //!
 //! [`Client::stream`] returns the same reply as [`Event`]s while it is generated.
 //!
+//! [`Client::embed`] turns texts into vectors, for search by meaning.
+//!
 //! Failed requests are retried; see [`Client::max_retries`] and [`Client::timeout`].
 
 pub mod protocol;
 
 mod client;
+mod embed;
 mod error;
 #[cfg(feature = "schemars")]
 mod extract;
@@ -42,6 +45,7 @@ mod stream;
 mod types;
 
 pub use client::Client;
+pub use embed::{EmbedRequest, Embeddings};
 pub use error::{Error, HttpError};
 pub use stream::{Event, EventStream};
 pub use types::{

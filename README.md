@@ -52,6 +52,7 @@ Change the model string to `openai:gpt-6-luna` and the same program uses OpenAI,
 - Typed replies: with the `schemars` feature, `Client::extract::<T>` returns your type and retries a reply that does not fit.
 - Refusals: `Request::fallback` has Anthropic ask another model when one declines; `Response::model` says which answered.
 - Tools: add them with `Request::tool`, answer a call with `Message::tool_result`.
+- Embeddings: `Client::embed` turns texts into vectors, with OpenAI and compatible servers.
 - Failures: connection errors, 429 and 5xx are retried twice (`Client::max_retries`), each attempt limited to 10 minutes
   (`Client::timeout`). `Response` and `Error::Api` carry the provider's `RateLimit`.
 - Provider-only settings: put them in `Request::extra`.

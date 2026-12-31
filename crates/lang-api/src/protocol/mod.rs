@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 #[cfg(feature = "openai")]
 use crate::{Effort, Source};
-use crate::{Error, Event, RateLimit, Request, Response};
+use crate::{EmbedRequest, Embeddings, Error, Event, RateLimit, Request, Response};
 
 #[cfg(feature = "anthropic")]
 mod anthropic;
@@ -22,6 +22,8 @@ mod openai;
 mod openai_chat;
 #[cfg(feature = "openai")]
 mod openai_chat_server;
+#[cfg(feature = "openai")]
+mod openai_embed;
 #[cfg(feature = "openai")]
 mod openai_server;
 #[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
@@ -147,6 +149,23 @@ pub trait Protocol: Send + Sync {
 
     /// State for decoding one streamed reply.
     fn stream_decoder(&self) -> Box<dyn StreamDecoder>;
+
+    /// How the provider makes embeddings, if it does.
+    fn embeddings(&self) -> Option<&dyn EmbedProtocol> {
+        None
+    }
+}
+
+/// The part of a wire format that turns texts into vectors.
+pub trait EmbedProtocol: Send + Sync {
+    /// Path of the endpoint, relative to the base URL. Some providers put the model in it.
+    fn path(&self, model: &str) -> String;
+
+    /// Builds the request body. `model` is the model string without the provider prefix.
+    fn encode(&self, model: &str, request: &EmbedRequest) -> Result<Value, Error>;
+
+    /// Reads the reply, with the vectors in the order of the texts.
+    fn decode(&self, body: Value) -> Result<Embeddings, Error>;
 }
 
 /// Turns the events of one streamed reply into [`Event`]s.

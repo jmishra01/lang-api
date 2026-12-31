@@ -11,7 +11,7 @@ impl ServerProtocol for OpenAi {
         self.name()
     }
 
-    /// Reasoning items are kept in [`Message::replay`]. Tools other than functions, and items or
+    /// Reasoning items are kept in [`Message::replay`](crate::Message::replay). Tools other than functions, and items or
     /// files that are named by an id the provider gave them, are refused.
     ///
     /// `tools`, `text` and `reasoning` are in [`Incoming::untranslated`] too when they hold a
