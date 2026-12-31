@@ -85,7 +85,7 @@
     {@html data.samples.gatewayRun}
     <p>Then send it an Anthropic-format request that OpenAI answers:</p>
     {@html data.samples.gatewayCurl}
-    <p>Or run the container image, which is built for x86-64. It needs a gateway key, because inside a container the gateway listens to others:</p>
+    <p>Or run the container image, which is built for x86-64 and ARM64. It needs a gateway key, because inside a container the gateway listens to others:</p>
     {@html data.samples.gatewayDocker}
     <p>See the <a href="{doc('gateway/reference')}#container">container instructions</a> for using a config file.</p>
     <p><a href={doc('gateway')}>Read the gateway guide</a>, or see <a href={doc('gateway/benchmarks')}>what it adds to a request</a>.</p>
@@ -112,6 +112,7 @@
         <li>Reasoning effort</li>
         <li>Prompt caching</li>
         <li>JSON Schema output and typed replies</li>
+        <li>Embeddings, with OpenAI and compatible servers</li>
         <li>Retries, timeouts and rate-limit counts</li>
         <li>Fallback model when Anthropic declines</li>
         <li>An error, not a silent drop, for a setting a provider cannot express</li>
@@ -122,6 +123,7 @@
       <ul>
         <li>Model aliases, fallbacks, weights and cooldown</li>
         <li>Long requests sent to a model with room, at limits you set</li>
+        <li>Embeddings, in OpenAI’s format</li>
         <li>Keys and rate limits for callers and teams</li>
         <li>Cost tracking and budgets, at prices you set</li>
         <li>Response cache</li>

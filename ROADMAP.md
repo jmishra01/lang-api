@@ -84,7 +84,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 
 ## Later, as demand shows
 
-- Embeddings, rerank, images, audio, realtime, batch, files
+- Embeddings beyond OpenAI and compatible servers, rerank, images, audio, realtime, batch, files
 - RAG, A2A, evals, prompt management, admin UI
 - Python and TypeScript bindings, WASM
 
