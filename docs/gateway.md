@@ -185,27 +185,24 @@ Gemini is reported not to say so, so set limits for its models.
 
 ## Serve embeddings
 
-Programs that search by meaning can get their vectors through the gateway too, with the same keys and budgets. Name
-the model, and add the name to the `models` of the keys and teams that may use it:
+Programs that search by meaning can get their vectors through the gateway too, with the same keys and budgets. This adds
+a key that may do nothing else:
 
 ```toml
-# Add this line to the [models] you have, and the name to [keys.web].
-[models]
-search = "openai:text-embedding-3-small"
+[keys.search]
+key_env = "SEARCH_KEY"          # made as WEB_KEY was
+models = ["openai:text-embedding-3-small"]
 
-[keys.web]
-models = ["fast", "safe", "search"]
-
-[prices."openai:text-embedding-3-small"]   # for keys with a budget
+[prices."openai:text-embedding-3-small"]
 input = 0.02
-output = 0
+output = 0                      # there is none to pay for
 ```
 
 Then point an OpenAI client at the gateway, or try it from a terminal:
 
 ```bash
-curl http://127.0.0.1:4000/v1/embeddings -H "authorization: Bearer $WEB_KEY" -H 'content-type: application/json' \
-  -d '{"model": "search", "input": ["How do I get my money back?"]}'
+curl http://127.0.0.1:4000/v1/embeddings -H "authorization: Bearer $SEARCH_KEY" -H 'content-type: application/json' \
+  -d '{"model": "openai:text-embedding-3-small", "input": ["How do I get my money back?"]}'
 ```
 
 The README says [what differs from chat](../crates/lang-api-gateway/README.md#embeddings).
@@ -244,7 +241,7 @@ Images after 0.3.2 are for x86-64 and ARM64, such as Macs with Apple silicon; ea
 docker run --rm -p 127.0.0.1:4000:4000 \
   -v "$PWD/gateway.toml:/gateway.toml:ro" -e LANG_API_GATEWAY_CONFIG=/gateway.toml \
   -v "$PWD/data:/data" \
-  -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -e WEB_KEY -e BATCH_KEY -e METRICS_KEY \
+  -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -e WEB_KEY -e BATCH_KEY -e SEARCH_KEY -e METRICS_KEY \
   ghcr.io/jmishra01/lang-api-gateway:0.3.2
 ```
 
