@@ -84,6 +84,26 @@ fn providers_and_aliases_are_read() {
     assert!(client.protocol_of("openai:m").is_err());
 }
 
+/// The guide adds to one file step by step, so each step has to load with those before it.
+#[test]
+fn the_file_in_the_guide_loads() {
+    let guide = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/gateway.md");
+    let guide = std::fs::read_to_string(guide).unwrap();
+    let steps: Vec<&str> = guide
+        .split("```toml\n")
+        .skip(1)
+        .map(|rest| rest.split("```").next().unwrap())
+        .collect();
+    // Each variable holds a key of its own.
+    let env = |name: &str| Some(name.to_owned());
+
+    assert!(steps.len() > 1);
+    for end in 1..=steps.len() {
+        let loaded = load(&steps[..end].concat(), env);
+        assert!(loaded.is_ok(), "{end}: {:?}", loaded.err());
+    }
+}
+
 #[test]
 fn mistakes_are_reported() {
     let provider = "[providers.a]\napi = \"openai\"\n";

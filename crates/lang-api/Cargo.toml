@@ -32,3 +32,7 @@ tokio = { workspace = true, features = ["time"] }
 [dev-dependencies]
 serde.workspace = true
 tokio = { workspace = true, features = ["full"] }
+
+[[example]]
+name = "extract"
+required-features = ["schemars"]

@@ -48,3 +48,9 @@ pub use types::{
     Cache, Effort, Fallback, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Tool,
     Usage,
 };
+
+/// Compiles the code in the guide and the README. One sample needs the `schemars` feature.
+#[cfg(all(doctest, feature = "schemars"))]
+#[doc = include_str!("../../../docs/library.md")]
+#[doc = include_str!("../../../README.md")]
+struct Guide;

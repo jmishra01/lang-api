@@ -1,0 +1,85 @@
+# Command line guide
+
+`lang-api` asks a model something from the terminal.
+
+## Install
+
+Building needs Rust 1.95 or newer.
+
+```bash
+cargo install lang-api-cli
+```
+
+Set the key of each provider you want to use:
+
+| Provider | Variable |
+|---|---|
+| `openai` | `OPENAI_API_KEY` |
+| `anthropic` | `ANTHROPIC_API_KEY` |
+| `gemini` | `GEMINI_API_KEY` |
+
+```bash
+export OPENAI_API_KEY=...
+```
+
+## Ask a model
+
+```bash
+lang-api prompt openai:gpt-4o-mini "Name three rivers in India"
+```
+
+The reply is shown as it is written. Everything after the model is the question, so quotes are only needed around
+characters that your shell would act on, such as `?` and `*`.
+
+To ask about a file, put its text in the question:
+
+```bash
+lang-api prompt openai:gpt-4o-mini "Summarize this: $(cat notes.txt)"
+```
+
+Each command stands alone: it does not remember the one before. For a conversation, see the
+[library guide](library.md#hold-a-conversation).
+
+## See which models there are
+
+```bash
+lang-api models openai
+```
+
+This prints the provider's own answer as JSON, which differs between providers. With [`jq`](https://jqlang.org), for OpenAI:
+
+```bash
+lang-api models openai | jq -r '.data[].id'
+```
+
+## Use a model on your own machine
+
+`openai-chat` reaches any server that speaks the Chat Completions API, such as Ollama:
+
+```bash
+export OPENAI_CHAT_BASE_URL=http://localhost:11434/v1
+lang-api prompt openai-chat:llama3.2 "Say hello"
+```
+
+If the server needs a key, put it in `OPENAI_CHAT_API_KEY`. Your OpenAI key is not sent there. Without
+`OPENAI_CHAT_BASE_URL`, `openai-chat` is OpenAI's own Chat Completions API.
+
+## Use it in a script
+
+- The reply goes to standard output. Errors go to standard error.
+- The exit status is 0 if a reply came and 1 if not.
+- A reply that was cut off or declined still exits with 0, and standard error says `stopped early`.
+
+```bash
+lang-api prompt openai:gpt-4o-mini "Write a haiku about rain" > haiku.txt || echo "no reply"
+```
+
+## If it does not work
+
+| Message | What to do |
+|---|---|
+| `provider "…" is not configured; is its API key set?` | Set the variable in the table above, in the same terminal |
+| `model must be provider:model` | Add the provider, as in `openai:gpt-4o-mini` |
+| `API returned status 401` | The provider does not accept the key |
+| `API returned status 404` | The provider has no such model, or your account cannot use it; see `lang-api models` |
+| `API returned status 429` | You are over a limit, or out of credit. It has already been tried three times |
