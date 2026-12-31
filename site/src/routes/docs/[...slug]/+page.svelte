@@ -1,12 +1,19 @@
 <script>
+  import { resolve } from '$app/paths';
+  import Meta from '#lib/Meta.svelte';
+
   let { data } = $props();
 </script>
 
-<svelte:head>
-  <title>{data.title} · lang-api</title>
-</svelte:head>
+<Meta title="{data.title} · lang-api" description={data.description} />
 
-<main class="prose">
+<main class="prose" data-pagefind-body>
+  {#if data.ahead}
+    <p class="note ahead" data-pagefind-ignore>
+      These pages follow the <code>main</code> branch. The changelog lists
+      <a href="{resolve('/docs/[...slug]/', { slug: 'changelog' })}#unreleased">what {data.ahead} does not have yet</a>.
+    </p>
+  {/if}
   {@html data.html}
   {#if data.file}
     <p class="edit">

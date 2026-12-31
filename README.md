@@ -1,6 +1,12 @@
 # lang-api
 
+[![CI](https://github.com/jmishra01/lang-api/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jmishra01/lang-api/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/lang-api.svg)](https://crates.io/crates/lang-api)
+[![docs.rs](https://img.shields.io/docsrs/lang-api)](https://docs.rs/lang-api)
+[![License: MIT](https://img.shields.io/crates/l/lang-api.svg)](https://github.com/jmishra01/lang-api/blob/main/LICENSE)
+
 One API for many LLM providers, with a gateway and an agent library. Written in Rust.
+Documentation: <https://jmishra01.github.io/lang-api/>
 
 **Status: early.** OpenAI (Responses and Chat Completions APIs), Anthropic (Messages API) and Gemini (Interactions API) work for text and tool calls, streamed or not.
 Everything else is in the [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
@@ -36,7 +42,7 @@ async fn main() -> Result<(), lang_api::Error> {
 }
 ```
 
-Change the model string to `openai:gpt-4o-mini` and the same program uses OpenAI, or to `gemini:<model>` for Gemini.
+Change the model string to `openai:gpt-6-luna` and the same program uses OpenAI, or to `gemini:<model>` for Gemini.
 
 - Streaming: `Client::stream` returns `Event`s; the last one, `Event::Done`, carries the same `Response` as `send`.
 - Images and files: add `Part::Image` or `Part::File` to a user message, from bytes or a URL.
@@ -67,18 +73,37 @@ let request = Request::new("ollama:<model>").user("Hello");
 if that is set, sending only `OPENAI_CHAT_API_KEY` there.
 
 ```bash
-OPENAI_CHAT_BASE_URL=http://localhost:11434/v1 cargo run -p lang-api-cli -- prompt openai-chat:<model> "Say hello"
+OPENAI_CHAT_BASE_URL=http://localhost:11434/v1 lang-api prompt openai-chat:<model> "Say hello"
 ```
 
 ## CLI
 
 ```bash
-cargo run -p lang-api-cli -- prompt anthropic:claude-opus-5-6 "Say hello"
+cargo install lang-api-cli
 ```
 
 ```bash
-cargo run -p lang-api-cli -- models openai
+lang-api prompt anthropic:claude-opus-5-6 "Say hello"
 ```
+
+```bash
+lang-api models openai
+```
+
+In a clone of the repository, `cargo run -p lang-api-cli --` stands in for `lang-api`.
+
+## Gateway
+
+```bash
+cargo install lang-api-gateway
+```
+
+```bash
+OPENAI_API_KEY=... lang-api-gateway
+```
+
+It listens on `http://127.0.0.1:4000`. There is also a
+[container image](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-gateway/README.md#container).
 
 ## Testing
 
@@ -91,11 +116,10 @@ cargo test -p lang-api --test live openai -- --ignored
 
 ## Design
 
-`OpenAiChat` and `Anthropic` are also a `ServerProtocol`, which reads requests and writes replies in its format.
-
 Each provider is a `Protocol`: a pure translation between shared types and one wire format, with no HTTP in it.
-The client uses it in one direction. The [gateway](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-gateway/README.md) uses the same code
-in the other, to accept requests in the OpenAI Chat Completions and Responses, Anthropic Messages and Gemini `generateContent` formats.
+A `ServerProtocol` goes the other way: it reads requests and writes replies, which is how the
+[gateway](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-gateway/README.md) accepts each format. `OpenAi`, `OpenAiChat` and `Anthropic`
+are both. Gemini has two formats: `Gemini` calls the Interactions API, and `GenerateContent` serves `generateContent` clients.
 
 | Crate | Role |
 |---|---|
@@ -108,6 +132,11 @@ in the other, to accept requests in the OpenAI Chat Completions and Responses, A
 
 [`lang-api-agent`](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-agent/README.md) runs the tools a model calls until it answers,
 within limits on steps, tokens and cost.
+
+## Contributing
+
+See [CONTRIBUTING.md](https://github.com/jmishra01/lang-api/blob/main/CONTRIBUTING.md), and
+[SECURITY.md](https://github.com/jmishra01/lang-api/blob/main/SECURITY.md) to report a vulnerability.
 
 ## Versions
 

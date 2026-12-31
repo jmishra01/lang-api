@@ -1,7 +1,7 @@
 //! Reads a reply into a type of this program.
 //!
 //! ```console
-//! cargo run -p lang-api --features schemars --example extract -- openai:gpt-4o-mini
+//! cargo run -p lang-api --features schemars --example extract -- openai:gpt-6-luna
 //! ```
 
 use lang_api::{Client, Request};
@@ -24,7 +24,7 @@ struct Invoice {
 async fn main() -> Result<(), lang_api::Error> {
     let model = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "openai:gpt-4o-mini".to_owned());
+        .unwrap_or_else(|| "openai:gpt-6-luna".to_owned());
     let request = Request::new(model)
         .system("Read the invoice.")
         .user("Northwind Traders. 3 chairs at 40 euros each. Please pay by 15 January 2027.");

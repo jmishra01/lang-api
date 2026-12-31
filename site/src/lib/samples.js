@@ -19,7 +19,7 @@ export const cli = `cargo install lang-api-cli
 
 export OPENAI_API_KEY=...      # or ANTHROPIC_API_KEY, GEMINI_API_KEY
 lang-api models openai
-lang-api prompt openai:gpt-4o-mini "Write a short bedtime story"`;
+lang-api prompt openai:gpt-6-luna "Write a short bedtime story"`;
 
 export const gatewayRun = `cargo install lang-api-gateway
 OPENAI_API_KEY=... lang-api-gateway`;
@@ -29,7 +29,7 @@ docker run --rm -p 127.0.0.1:4000:4000 -e LANG_API_GATEWAY_KEY -e OPENAI_API_KEY
   ghcr.io/jmishra01/lang-api-gateway:0.3.1`;
 
 export const gatewayCurl = `curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \\
-  -d '{"model": "openai:gpt-4o-mini", "max_tokens": 100,
+  -d '{"model": "openai:gpt-6-luna", "max_tokens": 1000,
        "messages": [{"role": "user", "content": "Hi"}]}'`;
 
 export const agentToml = `[dependencies]

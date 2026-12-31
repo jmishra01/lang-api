@@ -5,13 +5,32 @@ model, runs the tools it calls and asks again, until the model answers or a limi
 early release.
 
 ```rust,ignore
-let agent = Agent::new(Client::from_env())
-    .tool(weather, async |arguments| Ok(format!("Sunny in {}", arguments["city"])))
-    .max_steps(5)
-    .max_tokens(20_000);
+use lang_api::{Client, Request, Tool};
+use lang_api_agent::Agent;
+use serde_json::json;
 
-let run = agent.run(Request::new("anthropic:claude-opus-5-6").user("Umbrella in Pune?")).await?;
-println!("{:?}: {}", run.stop, run.text());
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let weather = Tool::new(
+        "weather",
+        "Current weather in a city",
+        json!({
+            "type": "object",
+            "properties": { "city": { "type": "string" } },
+            "required": ["city"]
+        }),
+    );
+    let agent = Agent::new(Client::from_env())
+        .tool(weather, async |arguments| Ok(format!("Sunny in {}", arguments["city"])))
+        .max_steps(5)
+        .max_tokens(20_000);
+
+    let run = agent
+        .run(Request::new("anthropic:claude-opus-5-6").user("Umbrella in Pune?"))
+        .await?;
+    println!("{:?}: {}", run.stop, run.text());
+    Ok(())
+}
 ```
 
 ```toml

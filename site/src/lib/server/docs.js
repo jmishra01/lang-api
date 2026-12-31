@@ -20,31 +20,35 @@ export const sections = [
   {
     title: 'Library',
     pages: [
-      { slug: 'library', title: 'Library guide', file: 'docs/library.md' },
-      { slug: 'providers', title: 'Providers', file: 'site/content/providers.md' },
-      { slug: 'examples', title: 'Examples' }
+      { slug: 'library', description: 'Call models from Rust: conversations, streaming, tools, typed replies, images and errors.', title: 'Library guide', file: 'docs/library.md' },
+      { slug: 'providers', description: 'The providers lang-api reaches, their API keys, and the settings each one supports.', title: 'Providers', file: 'site/content/providers.md' },
+      { slug: 'examples', description: 'Whole Rust programs: a chat, a tool call, typed extraction and an MCP server.', title: 'Examples' }
     ]
   },
-  { title: 'Command line', pages: [{ slug: 'cli', title: 'Command line guide', file: 'docs/cli.md' }] },
+  { title: 'Command line', pages: [{ slug: 'cli', description: 'Ask a model from a terminal or a script with the lang-api command.', title: 'Command line guide', file: 'docs/cli.md' }] },
   {
     title: 'Gateway',
     pages: [
-      { slug: 'gateway', title: 'Gateway guide', file: 'docs/gateway.md' },
-      { slug: 'gateway/reference', title: 'Reference', file: 'crates/lang-api-gateway/README.md' }
+      { slug: 'gateway', description: 'Run the gateway: model names, keys, budgets, caching, metrics and a container.', title: 'Gateway guide', file: 'docs/gateway.md' },
+      { slug: 'gateway/reference', description: 'Every setting, endpoint, metric and limit of the gateway.', title: 'Gateway reference', file: 'crates/lang-api-gateway/README.md' },
+      { slug: 'gateway/benchmarks', description: 'What the gateway adds to a request, measured.', title: 'Benchmarks', file: 'docs/benchmarks.md' }
     ]
   },
-  { title: 'Agents', pages: [{ slug: 'agents', title: 'Agents', file: 'crates/lang-api-agent/README.md' }] },
+  { title: 'Agents', pages: [{ slug: 'agents', description: 'The tool loop: limits, sessions, approval, subagents and MCP.', title: 'Agents', file: 'crates/lang-api-agent/README.md' }] },
   {
     title: 'Project',
     pages: [
-      { slug: 'changelog', title: 'Changelog', file: 'CHANGELOG.md' },
-      { slug: 'versioning', title: 'Versioning', file: 'VERSIONING.md' },
-      { slug: 'roadmap', title: 'Roadmap', file: 'ROADMAP.md' }
+      { slug: 'changelog', description: 'What changed in each release.', title: 'Changelog', file: 'CHANGELOG.md' },
+      { slug: 'versioning', description: 'What a version number promises, and how that is checked.', title: 'Versioning', file: 'VERSIONING.md' },
+      { slug: 'roadmap', description: 'What is done, what is next and why.', title: 'Roadmap', file: 'ROADMAP.md' }
     ]
   }
 ];
 
 export const pages = sections.flatMap((section) => section.pages);
+
+/** Whether these pages, built from `main`, describe changes that no release has yet. */
+export const unreleased = () => /^## Unreleased\n+- /m.test(read('CHANGELOG.md'));
 
 export const version = () => read('Cargo.toml').match(/^version = "([^"]+)"/m)[1];
 
@@ -82,7 +86,7 @@ function slugger() {
 const languages = { rust: 'rust', toml: 'toml', bash: 'bash', console: 'shellsession', python: 'python', json: 'json' };
 let highlighter;
 
-async function highlight() {
+export async function highlight() {
   highlighter ??= createHighlighter({
     themes: ['github-light-high-contrast', 'github-dark'],
     langs: Object.values(languages)
@@ -142,5 +146,5 @@ export async function render(slug) {
     }
   });
 
-  return { title: page.title, html: marked.parse(source), toc, file: page.file };
+  return { title: page.title, description: page.description, html: marked.parse(source), toc, file: page.file };
 }

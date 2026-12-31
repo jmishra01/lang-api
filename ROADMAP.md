@@ -3,12 +3,14 @@
 Goal: one project that gives a single API over every LLM provider, with the features an LLM API
 is expected to have, plus agents. Background is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
-Versions are ordered by dependency and carry no dates. APIs may break between 0.x releases.
+The numbered sections below are milestones, planned before the first release and ordered by dependency. They are not
+release versions: 0.2.0 already held most of the milestones up to 0.6. The [changelog](CHANGELOG.md) says what each release
+has. APIs may break between 0.x releases.
 
 ## Approach
 
 The core is protocol translation, not another provider SDK. Each wire format gets one codec between it and
-shared types. The client uses a codec forwards (encode request, decode response); the gateway uses it backwards.
+shared types. The client uses a codec forwards (encode request, decode response); the gateway uses codecs backwards.
 So N client formats and M providers need N + M codecs, not N x M converters.
 
 This moves the gateway ahead of agents: `rig` and `genai` already serve Rust developers who want a client
@@ -26,16 +28,16 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 
 ## Crate layout
 
-| Crate | Role | When |
+| Crate | Role | First release |
 |---|---|---|
-| `lang-api` | Types, codecs, client | now |
-| `lang-api-cli` | `lang-api` command | now |
-| `lang-api-gateway` | HTTP server | 0.4 |
-| `lang-api-agent` | Agent runtime, MCP | 0.6 |
+| `lang-api` | Types, codecs, client | 0.1.0 |
+| `lang-api-cli` | `lang-api` command | 0.1.0 |
+| `lang-api-gateway` | HTTP server | 0.2.0 |
+| `lang-api-agent` | Agent runtime, MCP | 0.2.0 |
 
 `lang-api-openai` 0.1.0 is on crates.io but is no longer developed; it was folded into `lang-api`.
 
-## 0.1 Foundation (released)
+## 0.1 Foundation
 
 - [x] OpenAI client, CLI, redacted `curl` debugging
 
@@ -60,7 +62,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 
 ## 0.4 Gateway
 
-- [ ] Decode requests and encode responses for every codec
+- [ ] Decode requests and encode responses for every codec (all but Gemini Interactions)
 - [x] Server with OpenAI, Anthropic and Gemini compatible endpoints
 - [x] Single-file configuration and container image
 - [x] Routing, fallbacks, load balancing

@@ -6,7 +6,7 @@
 //!
 //! The keys, model variables and `OPENAI_CHAT_BASE_URL` are those of the live tests of `lang-api`.
 
-use lang_api::{Client, Request, Tool};
+use lang_api::{Client, Effort, Request, Tool};
 use lang_api_agent::{Agent, Outcome};
 use serde_json::json;
 
@@ -18,6 +18,10 @@ fn model(provider: &str, variable: &str, default: &str) -> String {
 fn request(model: &str, system: &str) -> Request {
     let mut request = Request::new(model).system(system);
     request.max_output_tokens = Some(1000);
+    if model.starts_with("openai-chat:") && std::env::var("OPENAI_CHAT_BASE_URL").is_err() {
+        // OpenAI's default model here takes tools in Chat Completions only without reasoning.
+        request = request.effort(Effort::Off);
+    }
     request
 }
 
@@ -94,13 +98,13 @@ async fn smoke(model: &str) {
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai() {
-    smoke(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+    smoke(&model("openai", "OPENAI_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai_chat() {
-    smoke(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
+    smoke(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]

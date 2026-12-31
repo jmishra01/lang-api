@@ -185,6 +185,8 @@ footer p:first-child { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
 .prose h2, .prose h3 { scroll-margin-top: 1rem; }
 .prose pre { overflow-wrap: normal; }
 .prose :not(pre) > code { padding: 0.1rem 0.3rem; background: var(--surface); border-radius: 0.3rem; }
+.ahead { margin: 0 0 1.5rem; font-size: 0.9rem; }
+#search { --pagefind-ui-primary: var(--accent); --pagefind-ui-text: var(--text); --pagefind-ui-background: var(--bg); --pagefind-ui-border: var(--border); --pagefind-ui-tag: var(--surface); --pagefind-ui-font: inherit; --pagefind-ui-scale: 0.85; }
 .edit { margin-top: 3rem; font-size: 0.875rem; }
 
 @media (max-width: 72rem) {

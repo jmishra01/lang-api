@@ -35,7 +35,7 @@ This is a request in Anthropic's format, answered by OpenAI:
 
 ```bash
 curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \
-  -d '{"model": "openai:gpt-4o-mini", "max_tokens": 100, "messages": [{"role": "user", "content": "Hi"}]}'
+  -d '{"model": "openai:gpt-6-luna", "max_tokens": 1000, "messages": [{"role": "user", "content": "Hi"}]}'
 ```
 
 | Format | Address |
@@ -43,7 +43,7 @@ curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \
 | OpenAI Chat Completions | `/v1/chat/completions` |
 | OpenAI Responses | `/v1/responses` |
 | Anthropic Messages | `/v1/messages` |
-| Gemini `generateContent` | `/v1beta/models/{model}:generateContent` |
+| Gemini `generateContent` | `/v1beta/models/{model}:generateContent`, or `:streamGenerateContent?alt=sse` to stream |
 
 Each format can reach every provider.
 
@@ -56,7 +56,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://127.0.0.1:4000/v1", api_key="unused")
 reply = client.chat.completions.create(
-    model="openai:gpt-4o-mini",
+    model="openai:gpt-6-luna",
     messages=[{"role": "user", "content": "Hi"}],
 )
 print(reply.choices[0].message.content)
@@ -69,8 +69,8 @@ from anthropic import Anthropic
 
 client = Anthropic(base_url="http://127.0.0.1:4000", api_key="unused")
 reply = client.messages.create(
-    model="openai:gpt-4o-mini",
-    max_tokens=100,
+    model="openai:gpt-6-luna",
+    max_tokens=1000,
     messages=[{"role": "user", "content": "Hi"}],
 )
 print(reply.content[0].text)
@@ -93,9 +93,9 @@ api = "anthropic"
 key_env = "ANTHROPIC_API_KEY"
 
 [models]
-fast = "openai:gpt-4o-mini"
+fast = "openai:gpt-6-luna"
 # The second is asked when the first is down or limits you.
-safe = ["openai:gpt-4o-mini", "anthropic:claude-haiku-5-5"]
+safe = ["openai:gpt-6-luna", "anthropic:claude-haiku-5-5"]
 ```
 
 Leave out a provider you have no key for, and its models. Then start the gateway with the file:
@@ -140,9 +140,9 @@ The gateway counts money once it knows what a model costs. It has no prices of i
 page, and update them when they change. A team lets several keys share one budget:
 
 ```toml
-[prices."openai:gpt-4o-mini"]   # the provider:model, not your name for it
-input = 0.15                    # dollars per million tokens
-output = 0.60
+[prices."openai:gpt-6-luna"]   # the provider:model, not your name for it
+input = 0.10                    # dollars per million tokens
+output = 0.50
 
 [keys.nightly]
 key_env = "BATCH_KEY"           # made as WEB_KEY was
@@ -160,7 +160,7 @@ The keys of the team `batch` can now spend 5 dollars a day between them. After t
 UTC. Each request's cost is also in the log:
 
 ```text
-spend key=nightly team=batch model=openai:gpt-4o-mini input=8 output=10 usd=0.000007
+spend key=nightly team=batch model=openai:gpt-6-luna input=8 output=10 usd=0.000006
 ```
 
 A caller with a budget can only use models that have a price, which is why the team is held to `fast`. A budget can be
@@ -172,9 +172,9 @@ at the provider too.
 When a name has several models, say how much each can take, and a long request goes first to one with room for it:
 
 ```toml
-[limits."openai:gpt-4o-mini"]
-context = 128000                # tokens of input and output together
-output = 16384
+[limits."openai:gpt-6-luna"]
+context = 1050000               # tokens of input and output together
+output = 128000
 ```
 
 ## Cache, protect and watch
@@ -226,11 +226,12 @@ The gateway speaks plain HTTP. Before others reach it over a network, put a prox
 |---|---|
 | `needs OPENAI_API_KEY, which is not set` at the start | The file names a variable that has no value in this terminal |
 | `set LANG_API_GATEWAY_KEY, or name keys` at the start | Others could reach the gateway, so it wants keys first |
+| 400, `model must be provider:model` | The model's name is neither one of yours nor of the form `provider:model`; check it for a typing error |
 | 400, `unsupported for this provider` | A field that only the client's own format has, sent to another provider |
 | 400, `not allowed by the gateway's config` | A field that can cost extra or keep data at the provider; the provider's `pass` allows it |
 | 401 | The gateway's key is missing or wrong |
 | 403, `this key may not use the model` | The model is not on the list of the key or its team |
 | 403, `the budget for today is spent` | It starts again at midnight UTC |
-| 404, `provider "…" is not configured` | The model's name is neither one of yours nor `provider:model` with a provider in the file |
+| 404, `provider "…" is not configured` | The part before the colon is not a provider in the file, or one whose key is set |
 | 429 | The key's limit, the budget set aside for running requests, or the provider's own limit; the message says which |
 | 502, `the provider refused the gateway's key` | The provider's key is wrong or has expired; the log has the details |

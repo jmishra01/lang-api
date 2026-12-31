@@ -4,6 +4,8 @@
 
 - The gateway writes the spend file in the background, so budgets no longer slow it down when many requests end
   together. If it is stopped or crashes, the costs of the last few hundredths of a second may be missing from the file.
+- The API reference on docs.rs covers every feature, such as `Client::extract` and `McpServer`.
+- Examples use `gpt-6-luna`, since OpenAI shuts `gpt-4o-mini` down on 14 January 2027.
 
 ## 0.3.1 - 2026-12-31
 

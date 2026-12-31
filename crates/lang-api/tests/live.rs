@@ -55,7 +55,11 @@ async fn smoke(model: &str) {
     assert_eq!(text, done.text());
     assert_eq!(done.finish, FinishReason::Stop);
 
-    let request = common::tool(model);
+    let mut request = common::tool(model);
+    if model.starts_with("openai-chat:") && std::env::var("OPENAI_CHAT_BASE_URL").is_err() {
+        // OpenAI's default model here takes tools in Chat Completions only without reasoning.
+        request = request.effort(Effort::Off);
+    }
     let (_, call) = streamed(&client, &request).await;
     assert_eq!(call.finish, FinishReason::ToolCalls);
     let id = call
@@ -103,13 +107,13 @@ async fn media(model: &str) {
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai_media() {
-    media(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+    media(&model("openai", "OPENAI_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai_chat_media() {
-    media(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
+    media(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]
@@ -127,13 +131,13 @@ async fn gemini_media() {
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai() {
-    smoke(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+    smoke(&model("openai", "OPENAI_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai_chat() {
-    smoke(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
+    smoke(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]
@@ -226,13 +230,13 @@ async fn structured(model: &str) {
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai_structured() {
-    structured(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+    structured(&model("openai", "OPENAI_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai_chat_structured() {
-    structured(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
+    structured(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]
@@ -267,14 +271,14 @@ async fn extract(model: &str) {
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai_extract() {
-    extract(&model("openai", "OPENAI_MODEL", "gpt-4o-mini")).await;
+    extract(&model("openai", "OPENAI_MODEL", "gpt-6-luna")).await;
 }
 
 #[cfg(feature = "schemars")]
 #[tokio::test]
 #[ignore = "calls the real API"]
 async fn openai_chat_extract() {
-    extract(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-4o-mini")).await;
+    extract(&model("openai-chat", "OPENAI_CHAT_MODEL", "gpt-6-luna")).await;
 }
 
 #[cfg(feature = "schemars")]

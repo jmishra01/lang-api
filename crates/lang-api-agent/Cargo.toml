@@ -9,6 +9,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+
+# docs.rs builds only the default features unless told otherwise.
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 # Model Context Protocol: use a server's tools, and serve your own.
