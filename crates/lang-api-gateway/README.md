@@ -47,8 +47,8 @@ docker run --rm -p 127.0.0.1:4000:4000 -e LANG_API_GATEWAY_KEY -e OPENAI_API_KEY
 
 The `-e` options pass variables on from your shell. Inside a container the gateway listens to
 others, so it needs `LANG_API_GATEWAY_KEY`. For a config file, mount it and name it:
-`-v "$PWD/gateway.toml:/gateway.toml:ro" -e LANG_API_GATEWAY_CONFIG=/gateway.toml`. The image is
-for x86-64 as published.
+`-v "$PWD/gateway.toml:/gateway.toml:ro" -e LANG_API_GATEWAY_CONFIG=/gateway.toml`. Images
+after 0.3.2 are for x86-64 and ARM64, and earlier ones for x86-64 only.
 
 ## Config file
 

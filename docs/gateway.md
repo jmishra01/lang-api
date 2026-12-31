@@ -207,7 +207,7 @@ curl http://127.0.0.1:4000/metrics -H "authorization: Bearer $METRICS_KEY"
 
 ## Run it in a container
 
-The image is for x86-64. This keeps the config file outside it, and passes on the keys that the file names:
+Images after 0.3.2 are for x86-64 and ARM64, such as Macs with Apple silicon; earlier ones are for x86-64 only. This keeps the config file outside it, and passes on the keys that the file names:
 
 ```bash
 docker run --rm -p 127.0.0.1:4000:4000 \
