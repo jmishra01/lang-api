@@ -6,6 +6,13 @@ One API for many LLM providers, with a gateway and an agent library. Written in 
 Everything else is in the [roadmap](https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md).
 APIs may change between 0.x releases; see the [changelog](https://github.com/jmishra01/lang-api/blob/main/CHANGELOG.md).
 
+## Guides
+
+- [Library](https://github.com/jmishra01/lang-api/blob/main/docs/library.md): conversations, streaming, tools, typed replies
+- [Command line](https://github.com/jmishra01/lang-api/blob/main/docs/cli.md): ask a model from a terminal or a script
+- [Gateway](https://github.com/jmishra01/lang-api/blob/main/docs/gateway.md): from the first request to keys, budgets and a container
+- [Agents](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-agent/README.md): the tool loop, sessions, approval and MCP
+
 ## Library
 
 ```toml

@@ -1,0 +1,279 @@
+# Library guide
+
+How to call models from a Rust program. For the details of a type, see the
+[API reference](https://docs.rs/lang-api).
+
+- [Set up](#set-up)
+- [Hold a conversation](#hold-a-conversation)
+- [Show a reply as it is written](#show-a-reply-as-it-is-written)
+- [Let the model call your functions](#let-the-model-call-your-functions)
+- [Read a reply into your own type](#read-a-reply-into-your-own-type)
+- [Send images and files](#send-images-and-files)
+- [Handle failures](#handle-failures)
+- [Choose the providers yourself](#choose-the-providers-yourself)
+- [Use what only one provider has](#use-what-only-one-provider-has)
+- [Save a conversation](#save-a-conversation)
+
+## Set up
+
+```toml
+[dependencies]
+lang-api = "0.3"
+tokio = { version = "1", features = ["full"] }
+```
+
+Set the key of at least one provider: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`. Then:
+
+```rust,no_run
+use lang_api::{Client, Request};
+
+#[tokio::main]
+async fn main() -> Result<(), lang_api::Error> {
+    let client = Client::from_env();
+    let request = Request::new("openai:gpt-4o-mini")
+        .system("You are a patient teacher.")
+        .user("Why is the sky blue?")
+        .max_output_tokens(300);
+    let response = client.send(&request).await?;
+    println!("{}", response.text());
+    println!("{} tokens in, {} out", response.usage.input_tokens, response.usage.output_tokens);
+    Ok(())
+}
+```
+
+A model is named `provider:model`, so changing provider means changing that string. Make one `Client`
+and share it: it keeps its connections open.
+
+Check `response.finish` when a partial answer would be a problem. `FinishReason::Length` means the reply
+was cut off, and `FinishReason::Refusal` that the model declined.
+
+## Hold a conversation
+
+A provider remembers nothing between requests. Send the whole conversation each time, by adding the reply and
+then the next question to the same request:
+
+```rust,no_run
+use lang_api::{Client, Error, Request};
+
+async fn rivers(client: &Client) -> Result<(), Error> {
+    let mut request = Request::new("openai:gpt-4o-mini").user("Name a river in India.");
+    let response = client.send(&request).await?;
+    println!("{}", response.text());
+
+    request = request.message(response.message).user("How long is it?");
+    let response = client.send(&request).await?;
+    println!("{}", response.text());
+    Ok(())
+}
+```
+
+Pass `response.message` on as it is, rather than building a message from its text. It also carries what the
+provider needs back, such as its reasoning.
+
+## Show a reply as it is written
+
+`stream` gives the reply in pieces. The last event, `Event::Done`, has the same `Response` as `send` returns.
+
+```rust,no_run
+use lang_api::{Client, Error, Event, Request};
+
+async fn show(client: &Client, request: &Request) -> Result<(), Error> {
+    let mut stream = client.stream(request).await?;
+    while let Some(event) = stream.next().await? {
+        match event {
+            Event::Text(text) => print!("{text}"),
+            Event::Done(response) => println!("\n{:?}", response.usage),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+```
+
+Dropping the stream cancels the request.
+
+Run it: [`chat.rs`](../crates/lang-api/examples/chat.rs) is a conversation in the terminal.
+
+```bash
+cargo run -p lang-api --example chat -- openai:gpt-4o-mini
+```
+
+## Let the model call your functions
+
+Describe a function as a `Tool`. When the model wants it called, the reply holds a `Part::ToolCall`; run the
+function and send back what it returned.
+
+```rust,no_run
+use lang_api::{Client, Error, Message, Part, Request, Role, Tool};
+use serde_json::json;
+
+fn weather(arguments: &str) -> String {
+    format!("Rain is on its way for {arguments}")
+}
+
+async fn umbrella(client: &Client) -> Result<String, Error> {
+    let city = json!({
+        "type": "object",
+        "properties": { "city": { "type": "string" } },
+        "required": ["city"]
+    });
+    let request = Request::new("openai:gpt-4o-mini")
+        .tool(Tool::new("weather", "Current weather in a city", city))
+        .user("Do I need an umbrella in Pune?");
+    let response = client.send(&request).await?;
+
+    let mut results = Vec::new();
+    for part in &response.message.content {
+        if let Part::ToolCall { id, arguments, .. } = part {
+            results.push(Part::ToolResult {
+                call_id: id.clone(),
+                content: weather(arguments),
+                is_error: false,
+            });
+        }
+    }
+    if results.is_empty() {
+        return Ok(response.text());
+    }
+    let request = request.message(response.message).message(Message::new(Role::User, results));
+    Ok(client.send(&request).await?.text())
+}
+```
+
+- The model writes the arguments. Check them as you would any input from outside.
+- A reply can hold several calls. Each needs a result, all in one message.
+- The model may call again after seeing a result, so real programs loop.
+  [`tools.rs`](../crates/lang-api/examples/tools.rs) shows how.
+
+[`lang-api-agent`](../crates/lang-api-agent/README.md) runs that loop for you, with limits on steps, tokens and cost, and
+approval before a tool runs.
+
+## Read a reply into your own type
+
+With the `schemars` feature, `extract` asks for JSON in the shape of a type and gives you a value of it:
+
+```toml
+[dependencies]
+lang-api = { version = "0.3", features = ["schemars"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+```
+
+```rust,no_run
+use lang_api::{Client, Error, Request};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+#[derive(Deserialize, JsonSchema)]
+struct Invoice {
+    /// Who sent it.
+    seller: String,
+    total: f64,
+    /// As YYYY-MM-DD, if the invoice says.
+    due: Option<String>,
+}
+
+async fn read(client: &Client, text: &str) -> Result<Invoice, Error> {
+    let request = Request::new("openai:gpt-4o-mini").user(text);
+    let (invoice, _response) = client.extract(&request).await?;
+    Ok(invoice)
+}
+```
+
+The model sees the comments on the fields, so use them to say what you want. A reply that does not fit is sent back
+with the error, twice at most; `Client::extract_retries` changes that. The shape is checked, not the truth: a total can
+still be wrong.
+
+To write the JSON Schema yourself, use `Request::schema` and parse `response.text()`.
+[`extract.rs`](../crates/lang-api/examples/extract.rs) is a whole program.
+
+## Send images and files
+
+A user message can hold several parts:
+
+```rust,no_run
+use lang_api::{Message, Part, Request, Role, Source};
+
+fn compare() -> std::io::Result<Request> {
+    let report = Part::File {
+        source: Source::bytes("application/pdf", std::fs::read("report.pdf")?),
+        name: Some("report.pdf".to_owned()),
+    };
+    let chart = Part::Image(Source::url("https://example.com/chart.png"));
+    let question = Part::Text("Does the chart match the report?".to_owned());
+    let message = Message::new(Role::User, vec![report, chart, question]);
+    Ok(Request::new("openai:gpt-4o-mini").message(message))
+}
+```
+
+Bytes are sent again on every turn of a conversation. A URL has to be one that the provider can reach.
+
+## Handle failures
+
+Failures that are likely to pass are retried for you: a failed connection, a rate limit or a server error, twice. The
+rest come back as an `Error`:
+
+```rust,no_run
+use lang_api::{Client, Error, Request};
+
+async fn ask(client: &Client, request: &Request) {
+    match client.send(request).await {
+        Ok(response) => println!("{}", response.text()),
+        // Another model may be able to do it.
+        Err(Error::Unsupported(what)) => eprintln!("this provider cannot do that: {what}"),
+        Err(Error::Api { status: 429, rate_limit, .. }) => eprintln!("wait {:?}", rate_limit.retry_after),
+        Err(error) => eprintln!("{error}"),
+    }
+}
+```
+
+`Error::Unsupported` means that nothing was sent: `lang-api` never drops a setting silently. For example,
+Anthropic takes no `temperature`.
+
+A reply may take up to 10 minutes. To give up sooner, and to try more often:
+
+```rust
+use lang_api::Client;
+use std::time::Duration;
+
+let client = Client::from_env().timeout(Duration::from_secs(60)).max_retries(4);
+```
+
+## Choose the providers yourself
+
+`Client::from_env` is a shortcut. To name the providers, or to take keys from somewhere else:
+
+```rust
+use lang_api::Client;
+use lang_api::protocol::{Anthropic, OpenAiChat};
+
+let key = "from your secret store";
+let client = Client::new()
+    .provider("anthropic", Anthropic, key)
+    // Any server that speaks Chat Completions, such as Ollama or vLLM. This one needs no key.
+    .provider_at("local", OpenAiChat::compatible(), "", "http://localhost:11434/v1");
+```
+
+Models are then `anthropic:<model>` and `local:<model>`.
+
+## Use what only one provider has
+
+Fields of a provider's own go in `Request::extra`, which is added to the body as it is:
+
+```rust
+use lang_api::Request;
+
+let request = Request::new("openai:gpt-4o-mini").user("Hello").extra("store", false);
+```
+
+`response.raw` is the whole body of a reply, for what `Response` has no field for.
+
+These work the same for every provider that can do them, and are `Error::Unsupported` for the others:
+`Request::effort` (how hard to think), `Request::cache` (prompt caching) and `Request::fallback` (another model when
+one declines).
+
+## Save a conversation
+
+With the `serde` feature, a `Message` can be written and read back, so `request.messages` can be kept as JSON. The model,
+system prompt, tools and settings are not in it. Keep it as carefully as what was said in it: it holds everything,
+attached files too.

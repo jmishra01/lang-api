@@ -1,7 +1,8 @@
 # lang-api-gateway
 
 An HTTP server in front of the providers of [`lang-api`](https://github.com/jmishra01/lang-api).
-An early release.
+An early release. New to it? Start with the [guide](https://github.com/jmishra01/lang-api/blob/main/docs/gateway.md);
+this page is the reference.
 
 ```console
 OPENAI_API_KEY=... ANTHROPIC_API_KEY=... cargo run -p lang-api-gateway
