@@ -64,5 +64,3 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{:?}: {}", run.stop, run.text());
     Ok(())
 }`;
-
-export const ollama = `OPENAI_CHAT_BASE_URL=http://localhost:11434/v1 lang-api prompt openai-chat:<model> "Say hello"`;

@@ -6,11 +6,23 @@ on:
     paths:
       - site/**
       - .github/workflows/pages.yml
+      # The documentation pages are built from these.
+      - '*.md'
+      - docs/**
+      - crates/**/README.md
+      - crates/**/examples/**
+      - Cargo.toml
   # A pull request that touches the site only builds it.
   pull_request:
     paths:
       - site/**
       - .github/workflows/pages.yml
+      # The documentation pages are built from these.
+      - '*.md'
+      - docs/**
+      - crates/**/README.md
+      - crates/**/examples/**
+      - Cargo.toml
   workflow_dispatch:
 
 permissions:

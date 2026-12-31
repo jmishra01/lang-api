@@ -1,5 +1,9 @@
 <script>
+  import { resolve } from '$app/paths';
   import * as samples from '#lib/samples.js';
+
+  let { data } = $props();
+  const doc = (slug) => resolve('/docs/[...slug]/', { slug });
 </script>
 
 <svelte:head>
@@ -7,26 +11,15 @@
   <meta name="description" content="A Rust library, command line tool, gateway and agent loop that give one API over OpenAI, Anthropic, Gemini and compatible servers.">
 </svelte:head>
 
-<header class="top">
-  <nav class="wrap" aria-label="Sections">
-    <a class="brand" href="#">lang-api</a>
-    <a href="#use">Use it</a>
-    <a href="#features">Features</a>
-    <a href="#providers">Providers</a>
-    <a href="#status">Status</a>
-    <a href="https://github.com/jmishra01/lang-api">GitHub</a>
-  </nav>
-</header>
-
 <main>
 
 <section class="hero wrap">
-  <p class="badge">Early release: 0.3.1</p>
+  <p class="badge">Early release: {data.version}</p>
   <h1>One API for many LLM providers</h1>
   <p class="lead">A Rust library, command line tool, gateway and agent loop over OpenAI, Anthropic, Gemini and compatible servers.</p>
   <p class="actions">
     <a class="button primary" href="#use">Quick start</a>
-    <a class="button" href="https://github.com/jmishra01/lang-api">View on GitHub</a>
+    <a class="button" href={doc('library')}>Read the docs</a>
   </p>
 </section>
 
@@ -76,11 +69,13 @@
     <h3>Library</h3>
     <pre><code>{samples.libraryToml}</code></pre>
     <pre><code>{samples.libraryRust}</code></pre>
+    <p><a href={doc('library')}>Read the library guide</a></p>
   </article>
 
   <article id="cli">
     <h3>Command line</h3>
     <pre><code>{samples.cli}</code></pre>
+    <p><a href={doc('cli')}>Read the command line guide</a></p>
   </article>
 
   <article id="gateway">
@@ -92,6 +87,7 @@
     <p>Or run the container image, which is built for x86-64. It needs a gateway key, because inside a container the gateway listens to others:</p>
     <pre><code>{samples.gatewayDocker}</code></pre>
     <p>See the <a href="https://github.com/jmishra01/lang-api/tree/main/crates/lang-api-gateway#container">container instructions</a> for using a config file.</p>
+    <p><a href={doc('gateway')}>Read the gateway guide</a></p>
   </article>
 
   <article id="agents">
@@ -99,6 +95,7 @@
     <p>A loop that asks the model, runs the tools it calls and asks again, until it answers or reaches a limit.</p>
     <pre><code>{samples.agentToml}</code></pre>
     <pre><code>{samples.agentRust}</code></pre>
+    <p><a href={doc('agents')}>Read the agents page</a></p>
   </article>
 </section>
 
@@ -150,20 +147,8 @@
 
 <section class="wrap" id="providers">
   <h2>Providers</h2>
-  <p>All four work for text and tool calls, streamed or not.</p>
-  <div class="scroll">
-    <table>
-      <thead><tr><th scope="col">Name in the model string</th><th scope="col">API</th><th scope="col">Key</th></tr></thead>
-      <tbody>
-        <tr><td><code>openai</code></td><td>OpenAI Responses</td><td><code>OPENAI_API_KEY</code></td></tr>
-        <tr><td><code>openai-chat</code></td><td>OpenAI Chat Completions</td><td><code>OPENAI_API_KEY</code>, or <code>OPENAI_CHAT_API_KEY</code> with your own base URL</td></tr>
-        <tr><td><code>anthropic</code></td><td>Anthropic Messages</td><td><code>ANTHROPIC_API_KEY</code></td></tr>
-        <tr><td><code>gemini</code></td><td>Gemini Interactions</td><td><code>GEMINI_API_KEY</code></td></tr>
-      </tbody>
-    </table>
-  </div>
-  <p>The Chat Completions codec also reaches Ollama, vLLM, Groq, DeepSeek, OpenRouter and other compatible servers. For example, with Ollama:</p>
-  <pre><code>{samples.ollama}</code></pre>
+  <p>OpenAI (Responses and Chat Completions), Anthropic, Gemini, and servers that speak Chat Completions, such as Ollama and vLLM.</p>
+  <p><a href={doc('providers')}>See what each provider supports</a></p>
 </section>
 
 <section class="wrap" id="status">
@@ -178,15 +163,3 @@
 </section>
 
 </main>
-
-<footer class="wrap">
-  <p>
-    <a href="https://github.com/jmishra01/lang-api#readme">README</a>
-    <a href="https://docs.rs/lang-api">API docs</a>
-    <a href="https://github.com/jmishra01/lang-api/blob/main/ROADMAP.md">Roadmap</a>
-    <a href="https://github.com/jmishra01/lang-api/blob/main/CHANGELOG.md">Changelog</a>
-    <a href="https://github.com/jmishra01/lang-api/tree/main/crates/lang-api-gateway#readme">Gateway docs</a>
-    <a href="https://github.com/jmishra01/lang-api/tree/main/crates/lang-api-agent#readme">Agent docs</a>
-  </p>
-  <p><a href="https://github.com/jmishra01/lang-api/blob/main/LICENSE">MIT license</a></p>
-</footer>
