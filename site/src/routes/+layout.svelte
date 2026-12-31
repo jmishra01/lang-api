@@ -9,6 +9,7 @@
 <header class="top">
   <nav aria-label="Site">
     <a class="brand" href={resolve('/')}>lang-api</a>
+    <a href={resolve('/docs/')}>Docs</a>
     <a href={doc('library')}>Library</a>
     <a href={doc('cli')}>CLI</a>
     <a href={doc('gateway')}>Gateway</a>

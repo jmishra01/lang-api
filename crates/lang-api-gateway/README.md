@@ -6,8 +6,11 @@ this page is the reference. What it adds to a request is in the
 [benchmarks](https://github.com/jmishra01/lang-api/blob/main/docs/benchmarks.md).
 
 ```console
-OPENAI_API_KEY=... ANTHROPIC_API_KEY=... cargo run -p lang-api-gateway
+cargo install lang-api-gateway
+OPENAI_API_KEY=... ANTHROPIC_API_KEY=... lang-api-gateway
 ```
+
+In a clone of the repository, `cargo run -p lang-api-gateway` does the same.
 
 It serves `POST /v1/chat/completions` and `POST /v1/responses` (OpenAI), `POST /v1/messages` (Anthropic) and
 `POST /v1beta/models/{model}:generateContent` (Gemini, also under `/v1`), and each can call any
@@ -15,7 +18,7 @@ provider, named as `provider:model`:
 
 ```console
 curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \
-  -d '{"model": "openai:gpt-4o-mini", "max_tokens": 100, "messages": [{"role": "user", "content": "Hi"}]}'
+  -d '{"model": "openai:gpt-6-luna", "max_tokens": 1000, "messages": [{"role": "user", "content": "Hi"}]}'
 ```
 
 With an SDK, point its base URL at the gateway: `http://127.0.0.1:4000/v1` for OpenAI's and
@@ -61,11 +64,11 @@ base_url = "http://localhost:11434/v1"  # key_env is optional with a base_url
 pass = ["service_tier"]     # optional: more of the provider's own fields that clients may set
 
 [models]
-fast = "openai:gpt-4o-mini"
+fast = "openai:gpt-6-luna"
 # Tried in order.
-safe = ["openai:gpt-4o-mini", "local:llama3.2"]
+safe = ["openai:gpt-6-luna", "local:llama3.2"]
 # The weighted ones share the requests; the others are only used when those fail.
-spread = [{ model = "openai:gpt-4o-mini", weight = 3 }, { model = "openai:gpt-4o", weight = 1 }, "local:llama3.2"]
+spread = [{ model = "openai:gpt-6-luna", weight = 3 }, { model = "openai:gpt-6.1-terra", weight = 1 }, "local:llama3.2"]
 
 [routing]
 cooldown_seconds = 30       # the default; 0 turns it off
@@ -84,7 +87,7 @@ context = 8192              # tokens of input and output together
 output = 2048               # optional: the most output
 ```
 
-With `safe = ["local:llama3.2", "openai:gpt-4o-mini"]`, a request that may be too long for the first
+With `safe = ["local:llama3.2", "openai:gpt-6-luna"]`, a request that may be too long for the first
 goes to the second. The size is a guess from the length of the text, on the high side, plus the
 `max_tokens` asked for. So a model that looks too small is not ruled out: it is tried last, and
 alone it is tried as before. Whether the request fits is then for its provider to say.
@@ -121,15 +124,15 @@ Set what models cost to have each request's cost counted and logged, and to give
 budgets. No prices are built in.
 
 ```toml
-[prices."openai:gpt-4o-mini"]   # the provider:model a request goes to, not a shorter name
-input = 0.15                    # dollars per million tokens
-output = 0.60
-cached_input = 0.075            # optional; the input price otherwise
+[prices."openai:gpt-6-luna"]   # the provider:model a request goes to, not a shorter name
+input = 0.10                    # dollars per million tokens
+output = 0.50
+cached_input = 0.01             # optional; the input price otherwise
+long_prompt = 272000            # optional: a request with more input tokens than this costs 2 times as
+                                # much for all its input, cached or not, and 1.5 times for its output
 # cache_write, for input written to the provider's cache, is 1.25 times the input price if not set.
 # cache_write_hour, for input kept there for longer, is 2 times (Anthropic, an hour) or 2.5 times
 # (OpenAI's Responses API, 12 hours).
-# long_prompt = 272000          # a request with more input tokens than this costs 2 times as much
-                                # for all its input and 1.5 times for its output; off if not set
 
 [spend]
 file = "spend.json"             # required for budgets
@@ -155,7 +158,7 @@ A budget is not an exact ceiling:
 - The file is written just after requests end. When the gateway is stopped or crashes, the costs of the last few
   hundredths of a second may be missing from it.
 - Prices do not change with the length of the prompt unless `long_prompt` is set. OpenAI charges more above 272,000
-  input tokens for some models, such as `gpt-6-luna`; the model's page says so.
+  input tokens for `gpt-6-luna`, as in the example; for other models, see the provider's page.
 - The cache write prices are those of OpenAI's models from GPT-5.6 on. Its earlier models charge nothing extra: give
   them a `cache_write` equal to `input`, so that any writes they report are not over-counted.
 - Fields allowed with `pass` can cost more than the tokens that are counted.
@@ -236,7 +239,8 @@ with the gateway.
 Built with the `otel` feature, the gateway sends a span for each model call over OTLP/HTTP:
 
 ```console
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 cargo run -p lang-api-gateway --features otel
+cargo install lang-api-gateway --features otel
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 lang-api-gateway
 ```
 
 The standard `OTEL_*` variables apply, and tracing is off unless an endpoint is set. Spans follow

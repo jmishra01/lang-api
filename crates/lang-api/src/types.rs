@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Request {
-    /// `provider:model`, for example `openai:gpt-4o-mini`.
+    /// `provider:model`, for example `openai:gpt-6-luna`.
     pub model: String,
     pub system: Option<String>,
     pub messages: Vec<Message>,

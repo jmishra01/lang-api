@@ -30,10 +30,10 @@ use lang_api::{Client, Request};
 #[tokio::main]
 async fn main() -> Result<(), lang_api::Error> {
     let client = Client::from_env();
-    let request = Request::new("openai:gpt-4o-mini")
+    let request = Request::new("openai:gpt-6-luna")
         .system("You are a patient teacher.")
         .user("Why is the sky blue?")
-        .max_output_tokens(300);
+        .max_output_tokens(2000);
     let response = client.send(&request).await?;
     println!("{}", response.text());
     println!("{} tokens in, {} out", response.usage.input_tokens, response.usage.output_tokens);
@@ -45,7 +45,8 @@ A model is named `provider:model`, so changing provider means changing that stri
 and share it: it keeps its connections open.
 
 Check `response.finish` when a partial answer would be a problem. `FinishReason::Length` means the reply
-was cut off, and `FinishReason::Refusal` that the model declined.
+was cut off, and `FinishReason::Refusal` that the model declined. Many models reason before they answer, and that
+counts towards `max_output_tokens`, so a low limit can leave no room for the answer.
 
 ## Hold a conversation
 
@@ -56,7 +57,7 @@ then the next question to the same request:
 use lang_api::{Client, Error, Request};
 
 async fn rivers(client: &Client) -> Result<(), Error> {
-    let mut request = Request::new("openai:gpt-4o-mini").user("Name a river in India.");
+    let mut request = Request::new("openai:gpt-6-luna").user("Name a river in India.");
     let response = client.send(&request).await?;
     println!("{}", response.text());
 
@@ -95,7 +96,7 @@ Dropping the stream cancels the request.
 Run it: [`chat.rs`](../crates/lang-api/examples/chat.rs) is a conversation in the terminal.
 
 ```bash
-cargo run -p lang-api --example chat -- openai:gpt-4o-mini
+cargo run -p lang-api --example chat -- openai:gpt-6-luna
 ```
 
 ## Let the model call your functions
@@ -117,7 +118,7 @@ async fn umbrella(client: &Client) -> Result<String, Error> {
         "properties": { "city": { "type": "string" } },
         "required": ["city"]
     });
-    let request = Request::new("openai:gpt-4o-mini")
+    let request = Request::new("openai:gpt-6-luna")
         .tool(Tool::new("weather", "Current weather in a city", city))
         .user("Do I need an umbrella in Pune?");
     let response = client.send(&request).await?;
@@ -174,7 +175,7 @@ struct Invoice {
 }
 
 async fn read(client: &Client, text: &str) -> Result<Invoice, Error> {
-    let request = Request::new("openai:gpt-4o-mini").user(text);
+    let request = Request::new("openai:gpt-6-luna").user(text);
     let (invoice, _response) = client.extract(&request).await?;
     Ok(invoice)
 }
@@ -202,7 +203,7 @@ fn compare() -> std::io::Result<Request> {
     let chart = Part::Image(Source::url("https://example.com/chart.png"));
     let question = Part::Text("Does the chart match the report?".to_owned());
     let message = Message::new(Role::User, vec![report, chart, question]);
-    Ok(Request::new("openai:gpt-4o-mini").message(message))
+    Ok(Request::new("openai:gpt-6-luna").message(message))
 }
 ```
 
@@ -263,7 +264,7 @@ Fields of a provider's own go in `Request::extra`, which is added to the body as
 ```rust
 use lang_api::Request;
 
-let request = Request::new("openai:gpt-4o-mini").user("Hello").extra("store", false);
+let request = Request::new("openai:gpt-6-luna").user("Hello").extra("store", false);
 ```
 
 `response.raw` is the whole body of a reply, for what `Response` has no field for.

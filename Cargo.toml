@@ -8,6 +8,7 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/jmishra01/lang-api"
+homepage = "https://jmishra01.github.io/lang-api/"
 
 [workspace.dependencies]
 lang-api = { path = "crates/lang-api", version = "0.3.1" }

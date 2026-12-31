@@ -1,7 +1,7 @@
 //! Lets a model call a function of this program. `lang-api-agent` does this for you, with limits.
 //!
 //! ```console
-//! cargo run -p lang-api --example tools -- openai:gpt-4o-mini
+//! cargo run -p lang-api --example tools -- openai:gpt-6-luna
 //! ```
 
 use lang_api::{Client, Message, Part, Request, Role, Tool};
@@ -18,7 +18,7 @@ fn weather(arguments: &str) -> Result<String, String> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let model = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "openai:gpt-4o-mini".to_owned());
+        .unwrap_or_else(|| "openai:gpt-6-luna".to_owned());
     let client = Client::from_env();
     let tool = Tool::new(
         "weather",

@@ -25,7 +25,7 @@ export OPENAI_API_KEY=...
 ## Ask a model
 
 ```bash
-lang-api prompt openai:gpt-4o-mini "Name three rivers in India"
+lang-api prompt openai:gpt-6-luna "Name three rivers in India"
 ```
 
 The reply is shown as it is written. Everything after the model is the question, so quotes are only needed around
@@ -34,7 +34,7 @@ characters that your shell would act on, such as `?` and `*`.
 To ask about a file, put its text in the question:
 
 ```bash
-lang-api prompt openai:gpt-4o-mini "Summarize this: $(cat notes.txt)"
+lang-api prompt openai:gpt-6-luna "Summarize this: $(cat notes.txt)"
 ```
 
 Each command stands alone: it does not remember the one before. For a conversation, see the
@@ -71,7 +71,7 @@ If the server needs a key, put it in `OPENAI_CHAT_API_KEY`. Your OpenAI key is n
 - A reply that was cut off or declined still exits with 0, and standard error says `stopped early`.
 
 ```bash
-lang-api prompt openai:gpt-4o-mini "Write a haiku about rain" > haiku.txt || echo "no reply"
+lang-api prompt openai:gpt-6-luna "Write a haiku about rain" > haiku.txt || echo "no reply"
 ```
 
 ## If it does not work
@@ -79,7 +79,7 @@ lang-api prompt openai:gpt-4o-mini "Write a haiku about rain" > haiku.txt || ech
 | Message | What to do |
 |---|---|
 | `provider "…" is not configured; is its API key set?` | Set the variable in the table above, in the same terminal |
-| `model must be provider:model` | Add the provider, as in `openai:gpt-4o-mini` |
+| `model must be provider:model` | Add the provider, as in `openai:gpt-6-luna` |
 | `API returned status 401` | The provider does not accept the key |
 | `API returned status 404` | The provider has no such model, or your account cannot use it; see `lang-api models` |
 | `API returned status 429` | You are over a limit, or out of credit. It has already been tried three times |

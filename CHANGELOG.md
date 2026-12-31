@@ -11,6 +11,8 @@
   charges for 12 hours.
 - `long_prompt` on a gateway price: the input tokens above which a whole request costs more.
 - Servers report cache writes to clients in OpenAI's formats too.
+- The API reference on docs.rs covers every feature, such as `Client::extract` and `McpServer`.
+- Examples use `gpt-6-luna`, since OpenAI shuts `gpt-4o-mini` down on 14 January 2027.
 
 ## 0.3.1 - 2026-12-31
 

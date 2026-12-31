@@ -1,7 +1,7 @@
 //! A conversation in the terminal, with each reply shown as it is written.
 //!
 //! ```console
-//! cargo run -p lang-api --example chat -- openai:gpt-4o-mini
+//! cargo run -p lang-api --example chat -- openai:gpt-6-luna
 //! ```
 
 use std::io::{BufRead, Write};
@@ -12,7 +12,7 @@ use lang_api::{Client, Event, Request};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let model = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "openai:gpt-4o-mini".to_owned());
+        .unwrap_or_else(|| "openai:gpt-6-luna".to_owned());
     let client = Client::from_env();
     let mut request = Request::new(model).system("Answer in a sentence or two.");
 

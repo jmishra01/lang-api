@@ -13,7 +13,7 @@
         <li>
           <a
             href={resolve('/docs/[...slug]/', { slug: entry.slug })}
-            aria-current={page.params.slug.replace(/\/$/, '') === entry.slug ? 'page' : undefined}>{entry.title}</a>
+            aria-current={page.params.slug?.replace(/\/$/, '') === entry.slug ? 'page' : undefined}>{entry.title}</a>
         </li>
       {/each}
     </ul>
