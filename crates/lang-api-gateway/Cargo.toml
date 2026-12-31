@@ -17,6 +17,7 @@ all-features = true
 
 [dependencies]
 axum.workspace = true
+base64.workspace = true
 futures-util.workspace = true
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }

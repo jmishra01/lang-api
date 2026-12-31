@@ -9,7 +9,7 @@ pub(crate) use on::Call;
 #[cfg(not(feature = "otel"))]
 mod off {
     use axum::http::HeaderMap;
-    use lang_api::{Request, Response};
+    use lang_api::{Embeddings, Request, Response};
 
     pub(crate) struct Call;
 
@@ -18,9 +18,15 @@ mod off {
             Self
         }
 
+        pub(crate) fn embed(_: &HeaderMap) -> Self {
+            Self
+        }
+
         pub(crate) fn sent_to(&mut self, _: &str, _: &'static str) {}
 
         pub(crate) fn replied(&mut self, _: &Response) {}
+
+        pub(crate) fn embedded(&mut self, _: &Embeddings) {}
 
         pub(crate) fn failed(&mut self, _: &str) {}
     }
@@ -29,7 +35,7 @@ mod off {
 #[cfg(feature = "otel")]
 mod on {
     use axum::http::HeaderMap;
-    use lang_api::{FinishReason, Request, Response};
+    use lang_api::{Embeddings, FinishReason, Request, Response};
     use opentelemetry::global::{self, BoxedSpan};
     use opentelemetry::propagation::{Extractor, TextMapPropagator};
     use opentelemetry::trace::{Span, SpanKind, Status, Tracer};
@@ -39,6 +45,7 @@ mod on {
     /// The span of one call, which ends when this is dropped.
     pub(crate) struct Call {
         span: BoxedSpan,
+        operation: &'static str,
         /// The model and the kind of provider last tried.
         target: Option<(String, &'static str)>,
         stream: bool,
@@ -60,13 +67,8 @@ mod on {
 
     impl Call {
         pub(crate) fn start(headers: &HeaderMap, request: &Request, stream: bool) -> Self {
-            let parent = TraceContextPropagator::new().extract(&Headers(headers));
-            let tracer = global::tracer("lang-api-gateway");
-            let mut span = tracer
-                .span_builder("chat")
-                .with_kind(SpanKind::Client)
-                .start_with_context(&tracer, &parent);
-            span.set_attribute(KeyValue::new("gen_ai.operation.name", "chat"));
+            let mut call = Self::begin(headers, "chat");
+            let span = &mut call.span;
             span.set_attribute(KeyValue::new("gen_ai.request.stream", stream));
             if let Some(limit) = request.max_output_tokens {
                 span.set_attribute(KeyValue::new("gen_ai.request.max_tokens", i64::from(limit)));
@@ -74,10 +76,27 @@ mod on {
             if let Some(temperature) = request.temperature {
                 span.set_attribute(KeyValue::new("gen_ai.request.temperature", f64::from(temperature)));
             }
+            call.stream = stream;
+            call
+        }
+
+        pub(crate) fn embed(headers: &HeaderMap) -> Self {
+            Self::begin(headers, "embeddings")
+        }
+
+        fn begin(headers: &HeaderMap, operation: &'static str) -> Self {
+            let parent = TraceContextPropagator::new().extract(&Headers(headers));
+            let tracer = global::tracer("lang-api-gateway");
+            let mut span = tracer
+                .span_builder(operation)
+                .with_kind(SpanKind::Client)
+                .start_with_context(&tracer, &parent);
+            span.set_attribute(KeyValue::new("gen_ai.operation.name", operation));
             Self {
                 span,
+                operation,
                 target: None,
-                stream,
+                stream: false,
                 ended: false,
             }
         }
@@ -122,6 +141,15 @@ mod on {
             }
         }
 
+        pub(crate) fn embedded(&mut self, reply: &Embeddings) {
+            let tokens = i64::try_from(reply.usage.input_tokens).unwrap_or(i64::MAX);
+            self.span
+                .set_attribute(KeyValue::new("gen_ai.response.model", reply.model.clone()));
+            self.span
+                .set_attribute(KeyValue::new("gen_ai.usage.input_tokens", tokens));
+            self.ended = true;
+        }
+
         /// `kind` is a status, or `transport`. The provider's message is left out, since it can
         /// repeat parts of the request.
         pub(crate) fn failed(&mut self, kind: &str) {
@@ -145,7 +173,7 @@ mod on {
                 self.finish("interrupted".to_owned());
             }
             if let Some((model, provider)) = self.target.take() {
-                self.span.update_name(format!("chat {model}"));
+                self.span.update_name(format!("{} {model}", self.operation));
                 self.span.set_attribute(KeyValue::new("gen_ai.request.model", model));
                 self.span.set_attribute(KeyValue::new("gen_ai.provider.name", provider));
             }

@@ -4,6 +4,8 @@
 
 - `Client::embed` turns texts into vectors, with OpenAI and with servers that speak its format, such as Ollama and
   vLLM. A `Protocol` of your own can offer it through `Protocol::embeddings`.
+- The gateway serves embeddings at `POST /v1/embeddings`, in OpenAI's format, with keys, budgets, the cache, metrics and
+  traces as for chat. A name with several targets is served if they are all the same model.
 - When a provider says that a request is too long for its model, the gateway tries the next model of the name. A
   streamed request that was too long for OpenAI's Responses API no longer has the model passed over for other requests.
 - The gateway's container image is also built for ARM64, such as Macs with Apple silicon.

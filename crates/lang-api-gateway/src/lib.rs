@@ -1,9 +1,11 @@
 //! An HTTP server that accepts OpenAI Chat Completions and Responses, Anthropic Messages and Gemini
 //! `generateContent` and Interactions requests and sends each to the provider named in its `provider:model` string.
+//! It serves embeddings in OpenAI's format too.
 
 pub mod access;
 pub mod cache;
 pub mod config;
+mod embed;
 pub mod guard;
 pub mod metrics;
 pub mod routing;
@@ -13,6 +15,7 @@ mod trace;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::future::Future;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -31,7 +34,7 @@ use futures_util::stream;
 use lang_api::protocol::{
     Anthropic, Gemini, GenerateContent, Incoming, OpenAi, OpenAiChat, ServerProtocol, StreamEncoder,
 };
-use lang_api::{Client, Error, Event, EventStream, Part, Request, Usage};
+use lang_api::{Client, EmbedRequest, Embeddings, Error, Event, EventStream, Part, Request, Usage};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -374,7 +377,7 @@ impl Gateway {
 
 /// `POST /v1/chat/completions`, `POST /v1/responses`, `POST /v1/messages` and, under `/v1` and `/v1beta`,
 /// `POST models/{model}:generateContent` and `:streamGenerateContent?alt=sse`, served by the
-/// providers of the client. A name that the routing knows goes to its targets: the next is tried
+/// providers of the client. `POST /v1/embeddings` is served by those that have embeddings. A name that the routing knows goes to its targets: the next is tried
 /// when one is rate limited, fails or cannot be reached.
 ///
 /// Unless the access is open, a request must carry one of its keys as a bearer token, in `x-api-key`
@@ -416,6 +419,7 @@ pub fn router(setup: Setup) -> Router {
             "/v1/messages",
             post(|state, headers, request| handle(Format::Anthropic, None, state, headers, request)),
         )
+        .route("/v1/embeddings", post(embeddings))
         .route("/v1/interactions", post(interactions))
         .route("/v1beta/interactions", post(interactions))
         // A wildcard, since model names may hold slashes.
@@ -512,10 +516,42 @@ async fn interactions(state: State<Arc<Gateway>>, headers: HeaderMap, request: H
 async fn handle(
     format: Format,
     target: Option<Target>,
-    State(gateway): State<Arc<Gateway>>,
+    state: State<Arc<Gateway>>,
     headers: HeaderMap,
     request: HttpRequest,
 ) -> Response {
+    admitted(format, state, headers, request, |admitted| {
+        answer(format, target, admitted)
+    })
+    .await
+}
+
+async fn embeddings(state: State<Arc<Gateway>>, headers: HeaderMap, request: HttpRequest) -> Response {
+    admitted(Format::OpenAi, state, headers, request, answer_embeddings).await
+}
+
+/// A request whose key is good, with its body.
+struct Admitted {
+    gateway: Arc<Gateway>,
+    who: Who,
+    headers: HeaderMap,
+    body: Bytes,
+    /// Given back once the request has been answered.
+    _room: OwnedSemaphorePermit,
+    timer: Timer,
+}
+
+/// Checks the key, reads the body and has `work` answer. `format` is for errors.
+async fn admitted<F>(
+    format: Format,
+    State(gateway): State<Arc<Gateway>>,
+    headers: HeaderMap,
+    request: HttpRequest,
+    work: impl FnOnce(Admitted) -> F,
+) -> Response
+where
+    F: Future<Output = Result<Response, Failure>> + Send + 'static,
+{
     let timer = Timer::start(gateway.metrics.clone());
     let metrics = gateway.metrics.clone();
     let who = match gateway.admit(&headers) {
@@ -535,7 +571,14 @@ async fn handle(
     };
     let budgeted = gateway.spend.budgeted(&who);
     let caller = who.clone();
-    let work = answer(format, target, gateway, who, headers, (body, room), timer);
+    let work = work(Admitted {
+        gateway,
+        who,
+        headers,
+        body,
+        _room: room,
+        timer,
+    });
     let result = if budgeted {
         // Carried through even if the client goes away, so that what is billed is counted.
         tokio::spawn(work).await.unwrap_or_else(|_| {
@@ -570,16 +613,15 @@ async fn read_body(gateway: &Gateway, request: HttpRequest) -> Result<(Bytes, Ow
     Ok((body, room))
 }
 
-async fn answer(
-    format: Format,
-    target: Option<Target>,
-    gateway: Arc<Gateway>,
-    who: Who,
-    headers: HeaderMap,
-    // The room is given back once the request has been answered.
-    (body, _room): (Bytes, OwnedSemaphorePermit),
-    mut timer: Timer,
-) -> Result<Response, Failure> {
+/// Reads the body as JSON and shows it to the guardrails.
+fn read_json(admitted: &Admitted, target: Option<&Target>) -> Result<Value, Failure> {
+    let Admitted {
+        gateway,
+        who,
+        headers,
+        body,
+        ..
+    } = admitted;
     // A web page cannot send this type to another origin without permission.
     let json_type = headers
         .get(header::CONTENT_TYPE)
@@ -591,45 +633,133 @@ async fn answer(
             "content-type must be application/json",
         ));
     }
-    let mut body: Value = serde_json::from_slice(&body)
+    let mut body: Value = serde_json::from_slice(body)
         .map_err(|error| Failure::new(StatusCode::BAD_REQUEST, format!("the body is not JSON: {error}")))?;
 
-    if let (Some(target), Value::Object(fields)) = (&target, &mut body) {
+    if let (Some(target), Value::Object(fields)) = (target, &mut body) {
         fields.insert("model".to_owned(), json!(target.model));
     }
 
     for guardrail in &gateway.guardrails {
         guardrail
-            .before(&who, &mut body)
+            .before(who, &mut body)
             .map_err(|why| Failure::new(StatusCode::BAD_REQUEST, why))?;
     }
+    Ok(body)
+}
 
-    // The whole request and whose it is: only an identical one gets the same reply.
-    let asked = gateway.cache.is_on().then(|| {
+/// What a reply is kept under: the whole request and whose it is, so that only an identical one
+/// gets the same reply. `kind` sets formats apart.
+fn cache_key(gateway: &Gateway, who: &Who, kind: u8, body: &Value) -> Option<String> {
+    gateway.cache.is_on().then(|| {
         let scope = who.team.as_ref().map_or(("key", &who.key), |_| ("team", &who.team));
-        json!([scope.0, scope.1, format as u8, body]).to_string()
-    });
+        json!([scope.0, scope.1, kind, body]).to_string()
+    })
+}
+
+/// The reply kept from before, unless the client wants a fresh one.
+fn kept(gateway: &Gateway, who: &Who, headers: &HeaderMap, asked: Option<&str>) -> Option<Response> {
+    let fresh = headers
+        .get(header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.split(',').any(|part| part.trim() == "no-cache"));
+    let reply = gateway.cache.get(asked.filter(|_| !fresh)?, Instant::now())?;
+    eprintln!("cache hit key={}", who.key.as_deref().unwrap_or("-"));
+    gateway.metrics.cache_hit(who);
+    Some(whole(reply.to_string(), "hit"))
+}
+
+/// Whether the caller may ask for a model.
+fn check_model(gateway: &Gateway, who: &Who, model: &str) -> Result<(), Failure> {
+    // The name goes into logs, where a line break would start a line of the client's own.
+    if model.chars().any(char::is_control) {
+        return Err(Failure::new(
+            StatusCode::BAD_REQUEST,
+            "a model name cannot hold control characters",
+        ));
+    }
+    if !gateway.access.may_use(who, model) {
+        return Err(Failure::new(
+            StatusCode::FORBIDDEN,
+            format!("this key may not use the model {model}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Counts in the cache as a format of its own.
+const EMBEDDINGS: u8 = u8::MAX;
+
+async fn answer_embeddings(admitted: Admitted) -> Result<Response, Failure> {
+    let body = read_json(&admitted, None)?;
+    let Admitted {
+        gateway,
+        who,
+        headers,
+        mut timer,
+        _room,
+        ..
+    } = admitted;
+    let asked = cache_key(&gateway, &who, EMBEDDINGS, &body);
+    let incoming = embed::decode(body).map_err(|error| Failure::request(&error))?;
+    let model = &incoming.request.model;
+    check_model(&gateway, &who, model)?;
+    // Vectors of different models cannot be compared, and nothing would show that they were mixed.
+    let own = |target: &routing::Target| target.model.split_once(':').map(|(_, model)| model.to_owned());
+    let mut models = gateway.routing.targets(model).iter().map(own);
+    if let Some(first) = models.next()
+        && models.any(|other| other != first)
+    {
+        return Err(Failure::new(
+            StatusCode::BAD_REQUEST,
+            format!("{model} stands for different models, whose embeddings cannot be compared"),
+        ));
+    }
+    if let Some(reply) = kept(&gateway, &who, &headers, asked.as_deref()) {
+        return Ok(reply);
+    }
+
+    let mut call = Call::embed(&headers);
+    let (reply, model, hold) = attempt(&gateway, &who, &incoming, &mut call)
+        .await
+        .inspect_err(|failure| call.failed(failure.status.as_str()))?;
+    timer.model = Some(model.clone());
+    call.embedded(&reply);
+    let meter = Meter {
+        metrics: gateway.metrics.clone(),
+        spend: gateway.spend.clone(),
+        who,
+        model,
+        call,
+        _hold: hold,
+    };
+    meter.charge(reply.usage);
+    let body = embed::encode(&reply, incoming.base64).map_err(|error| Failure::provider(&error))?;
+    if let Some(asked) = &asked {
+        gateway.cache.put(asked, &body, Instant::now());
+    }
+    Ok(whole(body, "miss"))
+}
+
+async fn answer(format: Format, target: Option<Target>, admitted: Admitted) -> Result<Response, Failure> {
+    let body = read_json(&admitted, target.as_ref())?;
+    let Admitted {
+        gateway,
+        who,
+        headers,
+        mut timer,
+        _room,
+        ..
+    } = admitted;
+    let asked = cache_key(&gateway, &who, format as u8, &body);
 
     let codec = format.codec();
     let mut incoming = codec.decode_request(body).map_err(|error| Failure::request(&error))?;
     if let Some(target) = target {
         incoming.stream = target.stream;
     }
-    // The name goes into logs, where a line break would start a line of the client's own.
-    if incoming.request.model.chars().any(char::is_control) {
-        return Err(Failure::new(
-            StatusCode::BAD_REQUEST,
-            "a model name cannot hold control characters",
-        ));
-    }
     // Before the cache, which a team shares.
-    let model = &incoming.request.model;
-    if !gateway.access.may_use(&who, model) {
-        return Err(Failure::new(
-            StatusCode::FORBIDDEN,
-            format!("this key may not use the model {model}"),
-        ));
-    }
+    check_model(&gateway, &who, &incoming.request.model)?;
     // The provider would move to a model that is on no list, at a price nobody set.
     if incoming.request.fallback.is_some() && (gateway.access.has_models(&who) || gateway.spend.budgeted(&who)) {
         return Err(Failure::new(
@@ -645,22 +775,18 @@ async fn answer(
     }
     // Streams are neither kept nor answered from what is kept.
     let asked = asked.filter(|_| !incoming.stream);
-    let fresh = headers
-        .get(header::CACHE_CONTROL)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.split(',').any(|part| part.trim() == "no-cache"));
-    if let Some(asked) = asked.as_deref().filter(|_| !fresh)
-        && let Some(reply) = gateway.cache.get(asked, Instant::now())
-    {
-        eprintln!("cache hit key={}", who.key.as_deref().unwrap_or("-"));
-        gateway.metrics.cache_hit(&who);
-        return Ok(whole(reply.to_string(), "hit"));
+    if let Some(reply) = kept(&gateway, &who, &headers, asked.as_deref()) {
+        return Ok(reply);
     }
 
     // Built first: until the provider names its model, a stream repeats the one asked for.
     let encoder = incoming.stream.then(|| codec.stream_encoder(&incoming));
     let mut call = Call::start(&headers, &incoming.request, incoming.stream);
-    let (answer, model, hold) = attempt(&gateway, &who, codec.as_ref(), &incoming, &mut call)
+    let chat = Chat {
+        codec: codec.as_ref(),
+        incoming: &incoming,
+    };
+    let (answer, model, hold) = attempt(&gateway, &who, &chat, &mut call)
         .await
         .inspect_err(|failure| call.failed(failure.status.as_str()))?;
     timer.stream = incoming.stream;
@@ -729,7 +855,10 @@ struct Meter {
 impl Meter {
     fn record(mut self, reply: &lang_api::Response) {
         self.call.replied(reply);
-        let usage = reply.usage;
+        self.charge(reply.usage);
+    }
+
+    fn charge(self, usage: Usage) {
         let cost = self.spend.record(&self.who, &self.model, usage, SystemTime::now());
         self.metrics.usage(&self.who, &self.model, usage, cost);
     }
@@ -802,22 +931,120 @@ enum Answer {
     Stream(Option<Event>, Box<EventStream>),
 }
 
+/// A request that any of several targets can answer.
+trait Ask: Sync {
+    /// The request as it goes to one target.
+    type Ready: Send + Sync;
+    type Reply: Send;
+
+    /// As the client named it.
+    fn model(&self) -> &str;
+
+    /// A guess at what it will use.
+    fn expected(&self) -> Usage;
+
+    /// The tokens a model must have room for, in and out.
+    fn size(&self) -> (u64, u64);
+
+    /// Why a target cannot be asked, if it cannot, is the error.
+    fn address(&self, gateway: &Gateway, model: &str) -> Result<Self::Ready, Failure>;
+
+    /// `last` is whether no other target is left.
+    fn send(
+        &self,
+        client: &Client,
+        ready: &Self::Ready,
+        last: bool,
+    ) -> impl Future<Output = Result<Self::Reply, Error>> + Send;
+}
+
+struct Chat<'a> {
+    codec: &'a dyn ServerProtocol,
+    incoming: &'a Incoming,
+}
+
+impl Ask for Chat<'_> {
+    type Ready = Request;
+    type Reply = Answer;
+
+    fn model(&self) -> &str {
+        &self.incoming.request.model
+    }
+
+    fn expected(&self) -> Usage {
+        expected(&self.incoming.request)
+    }
+
+    fn size(&self) -> (u64, u64) {
+        let output = self.incoming.request.max_output_tokens.map_or(0, u64::from);
+        (self.expected().input_tokens, output)
+    }
+
+    fn address(&self, gateway: &Gateway, model: &str) -> Result<Request, Failure> {
+        addressed(gateway, self.codec, self.incoming, model)
+    }
+
+    async fn send(&self, client: &Client, request: &Request, last: bool) -> Result<Answer, Error> {
+        if self.incoming.stream {
+            open(client, request, !last).await
+        } else {
+            client.send(request).await.map(|reply| Answer::Whole(Box::new(reply)))
+        }
+    }
+}
+
+impl Ask for embed::Incoming {
+    type Ready = EmbedRequest;
+    type Reply = Embeddings;
+
+    fn model(&self) -> &str {
+        &self.request.model
+    }
+
+    fn expected(&self) -> Usage {
+        let mut usage = Usage::default();
+        usage.input_tokens = self.request.input.iter().map(|text| tokens(text.len())).sum();
+        usage
+    }
+
+    /// Nothing: its targets are all the same model, and a limit is on each text, not on all.
+    fn size(&self) -> (u64, u64) {
+        (0, 0)
+    }
+
+    fn address(&self, gateway: &Gateway, model: &str) -> Result<EmbedRequest, Failure> {
+        let passed = passed(gateway, model);
+        refuse_fields(
+            self.others
+                .keys()
+                .filter(|field| *field != "user" && !passed.contains(field)),
+        )?;
+        let mut request = self.request.clone();
+        model.clone_into(&mut request.model);
+        request.extra = self.others.clone();
+        Ok(request)
+    }
+
+    async fn send(&self, client: &Client, request: &EmbedRequest, _last: bool) -> Result<Embeddings, Error> {
+        client.embed(request).await
+    }
+}
+
 /// Tries the targets of the model asked for until one answers, and says which did.
-async fn attempt(
+async fn attempt<A: Ask>(
     gateway: &Gateway,
     who: &Who,
-    codec: &dyn ServerProtocol,
-    incoming: &Incoming,
+    ask: &A,
     call: &mut Call,
-) -> Result<(Answer, String, Option<Hold>), Failure> {
-    let usage = expected(&incoming.request);
-    let output = incoming.request.max_output_tokens.map_or(0, u64::from);
+) -> Result<(A::Reply, String, Option<Hold>), Failure> {
+    let usage = ask.expected();
+    let (input, output) = ask.size();
     // Those that may be too small come last. They are not left out, since the size is a guess.
     let (mut plan, small): (Vec<String>, Vec<String>) = gateway
         .routing
-        .plan(&incoming.request.model)
+        .plan(ask.model())
         .into_iter()
-        .partition(|model| gateway.routing.has_room(model, usage.input_tokens, output));
+        .partition(|model| gateway.routing.has_room(model, input, output));
     let roomy = plan.len();
     plan.extend(small);
     let (mut failed, mut refused) = (None, None);
@@ -830,7 +1057,7 @@ async fn attempt(
             ));
             continue;
         }
-        let request = match addressed(gateway, codec, incoming, model) {
+        let request = match ask.address(gateway, model) {
             Ok(request) => request,
             Err(failure) => {
                 refused.get_or_insert(failure);
@@ -856,12 +1083,7 @@ async fn attempt(
             call.sent_to(model, format);
         }
         let client = if last { &gateway.client } else { &gateway.once };
-        let answer = if incoming.stream {
-            open(client, &request, !last).await
-        } else {
-            client.send(&request).await.map(|reply| Answer::Whole(Box::new(reply)))
-        };
-        let error = match answer {
+        let error = match ask.send(client, &request, last).await {
             Ok(answer) => return Ok((answer, model.clone(), hold)),
             Err(error) => error,
         };
@@ -903,8 +1125,12 @@ async fn attempt(
         .unwrap_or_else(|| Failure::new(StatusCode::NOT_FOUND, "no target for this model")))
 }
 
-/// A guess at what a request will use, on the high side for text: a token is seldom under three
-/// bytes.
+/// A guess at the tokens in a text, on the high side: one is seldom under three bytes.
+fn tokens(bytes: usize) -> u64 {
+    bytes.div_ceil(3) as u64
+}
+
+/// A guess at what a request will use.
 fn expected(request: &Request) -> Usage {
     let (mut bytes, mut attachments) = (request.system.as_ref().map_or(0, String::len), 0);
     for tool in &request.tools {
@@ -919,7 +1145,7 @@ fn expected(request: &Request) -> Usage {
         }
     }
     let mut usage = Usage::default();
-    usage.input_tokens = bytes.div_ceil(3) as u64 + attachments * ATTACHMENT;
+    usage.input_tokens = tokens(bytes) + attachments * ATTACHMENT;
     usage.output_tokens = request.max_output_tokens.map_or(UNSTATED_OUTPUT, u64::from);
     usage
 }
@@ -991,6 +1217,24 @@ fn passing(error: &Error) -> Option<Option<Duration>> {
     }
 }
 
+/// The fields of its own that a model's provider may be sent, by the config.
+fn passed<'a>(gateway: &'a Gateway, model: &str) -> &'a [String] {
+    let provider = model.split_once(':').map_or(model, |(provider, _)| provider);
+    gateway.passed.get(provider).map_or(&[], Vec::as_slice)
+}
+
+/// Fails if there are any.
+fn refuse_fields<'a>(fields: impl Iterator<Item = &'a String>) -> Result<(), Failure> {
+    let fields: Vec<&str> = fields.map(String::as_str).collect();
+    if fields.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::new(
+        StatusCode::BAD_REQUEST,
+        format!("not allowed by the gateway's config: {}", fields.join(", ")),
+    ))
+}
+
 /// The request as it goes to one target.
 fn addressed(
     gateway: &Gateway,
@@ -1005,9 +1249,8 @@ fn addressed(
     let mut request = incoming.request.clone();
     model.clone_into(&mut request.model);
     if spoken == codec.format() {
-        let provider = model.split_once(':').map_or(model, |(provider, _)| provider);
-        let passed = gateway.passed.get(provider).map_or(&[][..], Vec::as_slice);
-        let refused: Vec<&str> = incoming
+        let passed = passed(gateway, model);
+        let refused = incoming
             .untranslated
             .iter()
             .filter(|(field, value)| {
@@ -1018,14 +1261,8 @@ fn addressed(
                     || (*field == "store" && **value == false);
                 !harmless && !passed.contains(field)
             })
-            .map(|(field, _)| field.as_str())
-            .collect();
-        if !refused.is_empty() {
-            return Err(Failure::new(
-                StatusCode::BAD_REQUEST,
-                format!("not allowed by the gateway's config: {}", refused.join(", ")),
-            ));
-        }
+            .map(|(field, _)| field);
+        refuse_fields(refused)?;
         request.extra = incoming.untranslated.clone();
         request.extra.extend(incoming.verbatim.clone());
     } else if !incoming.untranslated.is_empty() {

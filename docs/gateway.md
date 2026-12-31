@@ -11,6 +11,7 @@ setting is described in the [gateway's README](../crates/lang-api-gateway/README
 - [Give each caller a key](#give-each-caller-a-key)
 - [Set a budget](#set-a-budget)
 - [Handle long requests](#handle-long-requests)
+- [Serve embeddings](#serve-embeddings)
 - [Cache, protect and watch](#cache-protect-and-watch)
 - [Run it in a container](#run-it-in-a-container)
 - [If it does not work](#if-it-does-not-work)
@@ -182,6 +183,30 @@ output = 128000
 Without this, the next model is tried once a provider says that the request is too long for the first.
 Gemini is reported not to say so, so set limits for its models.
 
+## Serve embeddings
+
+Programs that search by meaning can get their vectors through the gateway too, with the same keys and budgets. This adds
+a key that may do nothing else:
+
+```toml
+[keys.search]
+key_env = "SEARCH_KEY"          # made as WEB_KEY was
+models = ["openai:text-embedding-3-small"]
+
+[prices."openai:text-embedding-3-small"]
+input = 0.02
+output = 0                      # there is none to pay for
+```
+
+Then point an OpenAI client at the gateway, or try it from a terminal:
+
+```bash
+curl http://127.0.0.1:4000/v1/embeddings -H "authorization: Bearer $SEARCH_KEY" -H 'content-type: application/json' \
+  -d '{"model": "openai:text-embedding-3-small", "input": ["How do I get my money back?"]}'
+```
+
+The README says [what differs from chat](../crates/lang-api-gateway/README.md#embeddings).
+
 ## Cache, protect and watch
 
 ```toml
@@ -216,7 +241,7 @@ Images after 0.3.2 are for x86-64 and ARM64, such as Macs with Apple silicon; ea
 docker run --rm -p 127.0.0.1:4000:4000 \
   -v "$PWD/gateway.toml:/gateway.toml:ro" -e LANG_API_GATEWAY_CONFIG=/gateway.toml \
   -v "$PWD/data:/data" \
-  -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -e WEB_KEY -e BATCH_KEY -e METRICS_KEY \
+  -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -e WEB_KEY -e BATCH_KEY -e SEARCH_KEY -e METRICS_KEY \
   ghcr.io/jmishra01/lang-api-gateway:0.3.2
 ```
 

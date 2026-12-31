@@ -26,7 +26,8 @@ pub trait Guardrail: Send + Sync {
 
     /// Sees a whole reply before it goes to the client. After changing its content, set
     /// `reply.message.replay` to `None`, or the unchanged content may be sent instead. A reply
-    /// kept in the cache is seen once, not each time it is used.
+    /// kept in the cache is seen once, not each time it is used. Embeddings say nothing, so they
+    /// are not shown.
     ///
     /// # Errors
     ///

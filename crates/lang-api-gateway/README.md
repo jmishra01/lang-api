@@ -27,6 +27,8 @@ With an SDK, point its base URL at the gateway: `http://127.0.0.1:4000/v1` for O
 Gemini clients can use either of Google's formats: Interactions, or the older `generateContent`, where streaming needs
 `?alt=sse`. The key goes in `x-goog-api-key`, not in the URL.
 
+`POST /v1/embeddings`, in OpenAI's format, turns text into vectors; see [embeddings](#embeddings).
+
 The gateway keeps no conversations, so an Interactions client sends the whole history each time:
 `previous_interaction_id` is refused, and a reply cannot be fetched again by its id.
 
@@ -97,6 +99,25 @@ alone it is tried as before. Whether the request fits is then for its provider t
 With or without limits, when a provider says that a request is too long for its model, the next one is
 tried. Limits save that first call. They are needed for `gemini`, whose API is reported to say only
 that the input is invalid.
+
+### Embeddings
+
+`POST /v1/embeddings` takes OpenAI's format, and OpenAI and servers that speak its format can answer:
+
+```console
+curl http://127.0.0.1:4000/v1/embeddings -H 'content-type: application/json' \
+  -d '{"model": "openai:text-embedding-3-small", "input": ["first text", "second text"]}'
+```
+
+Keys, budgets, the cache, metrics and traces work as for chat. What differs:
+
+- Vectors of different models cannot be compared. So a name with several targets is only served if they
+  are the same model, such as `openai:text-embedding-3-small` and `other:text-embedding-3-small`.
+- The input must be text. Some clients send tokens instead, which mean other words to another model, and
+  those are refused. In LangChain, set `check_embedding_ctx_length=False`.
+- A price needs an `output`, which is 0 here.
+- [Context limits](#context-limits) are not looked at, since a provider's limit is on each text.
+- A `Guardrail` sees the request, but not the vectors.
 
 ### Keys and rate limits
 
