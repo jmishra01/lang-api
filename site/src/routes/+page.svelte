@@ -21,7 +21,7 @@
 <main>
 
 <section class="hero wrap">
-  <p class="badge">Early release: 0.3.0</p>
+  <p class="badge">Early release: 0.3.1</p>
   <h1>One API for many LLM providers</h1>
   <p class="lead">A Rust library, command line tool, gateway and agent loop over OpenAI, Anthropic, Gemini and compatible servers.</p>
   <p class="actions">
@@ -39,6 +39,7 @@
       <li>
         <h3>Your clients</h3>
         <ul>
+          <li>OpenAI Responses</li>
           <li>OpenAI Chat Completions</li>
           <li>Anthropic Messages</li>
           <li>Gemini <code>generateContent</code></li>
@@ -122,6 +123,7 @@
       <h3>Gateway</h3>
       <ul>
         <li>Model aliases, fallbacks, weights and cooldown</li>
+        <li>Long requests sent to a model with room, at limits you set</li>
         <li>Keys and rate limits for callers and teams</li>
         <li>Cost tracking and budgets, at prices you set</li>
         <li>Response cache</li>
