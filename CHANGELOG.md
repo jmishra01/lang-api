@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The gateway's container image is also built for ARM64, such as Macs with Apple silicon.
+
 ## 0.3.2 - 2026-12-31
 
 - The gateway serves Gemini's Interactions API at `POST /v1beta/interactions`, whole and streamed, over any provider.
