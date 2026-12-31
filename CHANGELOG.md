@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The gateway writes the spend file in the background, so budgets no longer slow it down when many requests end
+  together. If it is stopped or crashes, the costs of the last few hundredths of a second may be missing from the file.
+
 ## 0.3.1 - 2026-12-31
 
 - The gateway serves OpenAI's Responses API at `POST /v1/responses`, whole and streamed, over any provider.
