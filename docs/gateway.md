@@ -43,6 +43,7 @@ curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \
 | OpenAI Chat Completions | `/v1/chat/completions` |
 | OpenAI Responses | `/v1/responses` |
 | Anthropic Messages | `/v1/messages` |
+| Gemini Interactions | `/v1beta/interactions` |
 | Gemini `generateContent` | `/v1beta/models/{model}:generateContent`, or `:streamGenerateContent?alt=sse` to stream |
 
 Each format can reach every provider.

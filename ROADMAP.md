@@ -62,7 +62,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 
 ## 0.4 Gateway
 
-- [ ] Decode requests and encode responses for every codec (all but Gemini Interactions)
+- [x] Decode requests and encode responses for every codec
 - [x] Server with OpenAI, Anthropic and Gemini compatible endpoints
 - [x] Single-file configuration and container image
 - [x] Routing, fallbacks, load balancing

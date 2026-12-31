@@ -118,8 +118,8 @@ cargo test -p lang-api --test live openai -- --ignored
 
 Each provider is a `Protocol`: a pure translation between shared types and one wire format, with no HTTP in it.
 A `ServerProtocol` goes the other way: it reads requests and writes replies, which is how the
-[gateway](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-gateway/README.md) accepts each format. `OpenAi`, `OpenAiChat` and `Anthropic`
-are both. Gemini has two formats: `Gemini` calls the Interactions API, and `GenerateContent` serves `generateContent` clients.
+[gateway](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-gateway/README.md) accepts each format. `OpenAi`, `OpenAiChat`, `Anthropic`
+and `Gemini`, which is the Interactions API, are both. `GenerateContent` only serves clients of Google's older format.
 
 | Crate | Role |
 |---|---|

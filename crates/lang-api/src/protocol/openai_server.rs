@@ -2,9 +2,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::reverse::{as_str, invalid, now, only, unsupported};
+use super::reverse::{Turns, as_str, invalid, now, only, unsupported};
 use super::{Incoming, OpenAi, Protocol, ServerProtocol, StreamEncoder, array, parse_data_url, parse_effort, string};
-use crate::{Error, Event, FinishReason, Message, Part, Replay, Request, Response, Role, Source, Tool};
+use crate::{Error, Event, FinishReason, Part, Request, Response, Source, Tool};
 
 impl ServerProtocol for OpenAi {
     fn format(&self) -> &'static str {
@@ -172,60 +172,9 @@ fn decode_tool(tool: &Value) -> Result<Tool, Error> {
     })
 }
 
-/// Items follow one another without turns, so those of one side are gathered into one message:
-/// what the model said, thought and called, and the results of its calls.
-#[derive(Default)]
-struct Turns {
-    messages: Vec<Message>,
-    /// The items of the assistant's turn that is being read, and whether some can only be sent
-    /// back as they are.
-    items: Vec<Value>,
-    own: bool,
-    /// Whether the last message holds tool results.
-    results: bool,
-}
-
-impl Turns {
-    fn assistant(&mut self, item: &Value, content: Vec<Part>, own: bool) {
-        if self.items.is_empty() {
-            self.messages.push(Message::new(Role::Assistant, Vec::new()));
-        }
-        if let Some(message) = self.messages.last_mut() {
-            message.content.extend(content);
-        }
-        self.items.push(item.clone());
-        self.own |= own;
-        self.results = false;
-    }
-
-    fn end_assistant(&mut self) {
-        let items = std::mem::take(&mut self.items);
-        if std::mem::take(&mut self.own)
-            && let Some(message) = self.messages.last_mut()
-        {
-            message.replay = Some(Replay::new(OpenAi.name(), items));
-        }
-    }
-
-    fn user(&mut self, content: Vec<Part>) {
-        self.end_assistant();
-        self.messages.push(Message::new(Role::User, content));
-        self.results = false;
-    }
-
-    fn result(&mut self, result: Part) {
-        self.end_assistant();
-        match self.messages.last_mut() {
-            Some(last) if self.results => last.content.push(result),
-            _ => self.messages.push(Message::new(Role::User, vec![result])),
-        }
-        self.results = true;
-    }
-}
-
 fn decode_input(input: &Value, instructions: Option<String>, request: &mut Request) -> Result<(), Error> {
     let mut system: Vec<String> = instructions.into_iter().collect();
-    let mut turns = Turns::default();
+    let mut turns = Turns::new(OpenAi.name());
     let items = match input {
         Value::String(text) => {
             turns.user(vec![Part::Text(text.clone())]);
@@ -241,7 +190,7 @@ fn decode_input(input: &Value, instructions: Option<String>, request: &mut Reque
                 // `developer` is the newer name.
                 "system" | "developer" => {
                     only(item, &["type", "role", "content", "id", "status"], "a system message")?;
-                    if !turns.messages.is_empty() {
+                    if turns.have_begun() {
                         return Err(unsupported("a system message after the conversation has begun"));
                     }
                     system.push(texts(&item["content"])?.concat());
@@ -298,8 +247,7 @@ fn decode_input(input: &Value, instructions: Option<String>, request: &mut Reque
             other => return Err(unsupported(&format!("a {other:?} item"))),
         }
     }
-    turns.end_assistant();
-    request.messages = turns.messages;
+    request.messages = turns.finish();
     if !system.is_empty() {
         request.system = Some(system.join("\n\n"));
     }

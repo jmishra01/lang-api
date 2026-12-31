@@ -4,7 +4,7 @@
 mod server;
 
 use lang_api::Client;
-use lang_api::protocol::{Anthropic, OpenAi, OpenAiChat};
+use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat};
 use lang_api_gateway::Setup;
 use lang_api_gateway::access::{Access, Caller, Owner, Who};
 use lang_api_gateway::cache::Cache;
@@ -927,4 +927,83 @@ async fn a_failure_is_not_hidden_by_a_model_that_was_too_small() {
     assert_eq!(post(url, &long).await.status(), 503);
     let requests = requests.join().unwrap();
     assert!(requests[0].contains("\"large\"") && requests[1].contains("\"small\""));
+}
+
+#[tokio::test]
+async fn an_interactions_client_reaches_another_provider() {
+    let (provider, requests) = serve_each(vec![
+        ("200 OK", "", CHAT_REPLY),
+        ("200 OK", "", CLAUDE_STREAM),
+        ("200 OK", "", "data: {\"type\":\"ping\"}\n\n"),
+    ]);
+    let url = gateway(&provider, None).await.replace("/v1", "/v1beta/interactions");
+    let mut body = json!({
+        "model": "chat:m", "input": "hi", "store": false, "prompt_cache_key": "k",
+        "generation_config": { "max_output_tokens": 9, "tool_choice": "auto" }
+    });
+
+    let reply = json_of(post(url.clone(), &body).await).await;
+    body["model"] = json!("claude:m");
+    body["stream"] = json!(true);
+    let stream = post(url.clone(), &body).await.text().await.unwrap();
+    let broken = post(url.clone(), &body).await.text().await.unwrap();
+    body["previous_interaction_id"] = json!("int_1");
+    let stateful = post(url, &body).await;
+
+    assert_eq!(
+        (&reply["object"], &reply["status"]),
+        (&json!("interaction"), &json!("completed"))
+    );
+    assert_eq!(reply["steps"][0]["content"][0]["text"], "hello");
+    assert_eq!(reply["usage"]["total_tokens"], 3);
+    assert!(stream.starts_with("event: interaction.created\n"), "{stream}");
+    assert!(stream.contains("event: interaction.completed\n"), "{stream}");
+    assert!(stream.ends_with("event: done\ndata: [DONE]\n\n"), "{stream}");
+    assert!(broken.starts_with("event: error\n"), "{broken}");
+    assert!(
+        broken.contains("\"event_type\":\"error\"") && broken.contains("\"code\":\"internal\""),
+        "{broken}"
+    );
+    assert!(!broken.contains("[DONE]"), "{broken}");
+    assert_eq!(stateful.status(), 400);
+    let refusal = json_of(stateful).await;
+    assert_eq!(refusal["error"]["code"], "invalid_argument");
+    assert!(
+        refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("previous_interaction_id")
+    );
+    assert!(!requests.join().unwrap()[0].contains("prompt_cache_key"));
+}
+
+#[tokio::test]
+async fn an_interactions_client_keeps_its_settings_at_google() {
+    const REPLY: &str = r#"{"id":"i","model":"m","status":"completed","steps":[{"type":"thought","signature":"x"},{"type":"model_output","content":[{"type":"text","text":"hello"}]}],"usage":{}}"#;
+    let (provider, requests) = serve_each(vec![("200 OK", "", REPLY)]);
+    let client = Client::new().provider_at("gemini", Gemini, "secret", &provider);
+    let url = format!("{}/v1beta/interactions", start(Setup::new(client)).await);
+    let mut body = json!({
+        "model": "gemini:m", "input": "hi", "store": false,
+        "generation_config": { "seed": 7, "max_output_tokens": 9, "tool_choice": "any" },
+        "response_format": { "type": "text", "mime_type": "application/json" }
+    });
+
+    let reply = json_of(post(url.clone(), &body).await).await;
+    // Kept by Google, or charged at another price.
+    let mut refused = Vec::new();
+    for (field, value) in [("store", json!(true)), ("service_tier", json!("priority"))] {
+        let was = std::mem::replace(&mut body[field], value);
+        refused.push(post(url.clone(), &body).await.status().as_u16());
+        body[field] = was;
+    }
+
+    assert_eq!(reply["steps"][0], json!({ "type": "thought", "signature": "x" }));
+    assert_eq!(refused, [400, 400]);
+    let request = requests.join().unwrap().remove(0);
+    assert!(request.contains("/interactions HTTP"), "{request}");
+    let sent: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    for field in ["store", "generation_config", "response_format"] {
+        assert_eq!(sent[field], body[field], "{field}");
+    }
 }

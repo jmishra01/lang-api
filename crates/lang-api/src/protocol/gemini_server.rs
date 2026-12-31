@@ -1,6 +1,6 @@
 //! Google's `generateContent` format in reverse: what a server that speaks it needs.
 //!
-//! [`Gemini`](super::Gemini) speaks the newer Interactions API, so this is a format of its own.
+//! [`Gemini`](super::Gemini) is the newer Interactions API, so this is a format of its own.
 
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
