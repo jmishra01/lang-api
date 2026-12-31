@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "base64 0.22.1",
  "httpdate",
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-agent"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "lang-api",
  "rmcp",
@@ -821,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-cli"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "lang-api",
  "serde_json",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-gateway"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "axum",
  "base64 0.22.1",

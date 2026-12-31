@@ -39,7 +39,7 @@ The gateway keeps no conversations, so an Interactions client sends the whole hi
 
 ## Container
 
-Each version is published as `ghcr.io/jmishra01/lang-api-gateway`, for example with the tag `0.3.2`.
+Each version is published as `ghcr.io/jmishra01/lang-api-gateway`, for example with the tag `0.3.3`.
 To build it yourself:
 
 ```console
@@ -50,7 +50,7 @@ docker run --rm -p 127.0.0.1:4000:4000 -e LANG_API_GATEWAY_KEY -e OPENAI_API_KEY
 The `-e` options pass variables on from your shell. Inside a container the gateway listens to
 others, so it needs `LANG_API_GATEWAY_KEY`. For a config file, mount it and name it:
 `-v "$PWD/gateway.toml:/gateway.toml:ro" -e LANG_API_GATEWAY_CONFIG=/gateway.toml`. Images
-after 0.3.2 are for x86-64 and ARM64, and earlier ones for x86-64 only.
+from 0.3.3 on are for x86-64 and ARM64, and earlier ones for x86-64 only.
 
 ## Config file
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3 - 2027-01-01
 
 - `Client::embed` turns texts into vectors, with OpenAI and with servers that speak its format, such as Ollama and
   vLLM. A `Protocol` of your own can offer it through `Protocol::embeddings`.
