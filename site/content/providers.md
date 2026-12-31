@@ -25,6 +25,7 @@ A setting that a provider cannot express returns `Error::Unsupported` before any
 | `Cache::Off` | No | No | Yes | Yes |
 | `Cache::Hour` | No | No | Yes | No |
 | Fallback model on a refusal | No | No | Yes | No |
+| Embeddings (`Client::embed`) | Yes | Yes | No | Not yet |
 
 This is what `lang-api` accepts. A model or server may still refuse a setting. The offline tests replay
 recorded replies for the OpenAI APIs and hand-written ones for the others.

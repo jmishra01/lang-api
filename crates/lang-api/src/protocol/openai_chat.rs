@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{Protocol, StreamDecoder, array, data_url, file_name, index, openai_effort, openai_rate_limit, string};
+use super::openai_embed::OpenAiEmbed;
+use super::{
+    EmbedProtocol, Protocol, StreamDecoder, array, data_url, file_name, index, openai_effort, openai_rate_limit, string,
+};
 use crate::{
     Cache, Error, Event, FinishReason, Message, Part, RateLimit, Replay, Request, Response, Role, Source, Usage,
 };
@@ -40,6 +43,10 @@ impl Protocol for OpenAiChat {
 
     fn rate_limit(&self, header: &dyn Fn(&str) -> Option<u64>) -> RateLimit {
         openai_rate_limit(header)
+    }
+
+    fn embeddings(&self) -> Option<&dyn EmbedProtocol> {
+        Some(&OpenAiEmbed)
     }
 
     fn encode(&self, model: &str, request: &Request) -> Result<Value, Error> {
@@ -300,7 +307,7 @@ impl StreamDecoder for Decoder {
 }
 
 /// Some servers report a failure in the body of a successful reply.
-fn check_error(body: &Value) -> Result<(), Error> {
+pub(super) fn check_error(body: &Value) -> Result<(), Error> {
     if body["error"].is_null() {
         return Ok(());
     }

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::protocol::Protocol;
 use crate::retry;
-use crate::{Error, EventStream, RateLimit, Request, Response};
+use crate::{EmbedRequest, Embeddings, Error, EventStream, RateLimit, Request, Response};
 
 /// Routes each request to the provider named in its model string.
 #[derive(Clone)]
@@ -170,6 +170,31 @@ impl Client {
         let (reply, rate_limit) = self.call(provider, self.post(provider, &body)).await?;
         let decoder = provider.protocol.stream_decoder();
         Ok(EventStream::new(reply, decoder, rate_limit))
+    }
+
+    /// Turns texts into vectors, one for each.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] if the provider has no embeddings here, and otherwise as for
+    /// [`Client::send`].
+    pub async fn embed(&self, request: &EmbedRequest) -> Result<Embeddings, Error> {
+        let (provider, model) = self.split(&request.model)?;
+        let protocol = provider
+            .protocol
+            .embeddings()
+            .ok_or_else(|| Error::Unsupported(format!("embeddings from {}", provider.protocol.name())))?;
+        let body = protocol.encode(model, request)?;
+        let url = format!("{}{}", provider.base_url, protocol.path(model));
+        let post = self.http.post(url).json(&body).timeout(self.timeout);
+        let (reply, rate_limit) = self.call(provider, post).await?;
+        let mut embeddings = protocol.decode(reply.json().await.map_err(Error::http)?)?;
+        let (sent, got) = (request.input.len(), embeddings.vectors.len());
+        if sent != got {
+            return Err(Error::Decode(format!("{got} embeddings for {sent} texts")));
+        }
+        embeddings.rate_limit = rate_limit;
+        Ok(embeddings)
     }
 
     fn route<'a>(&'a self, request: &'a Request) -> Result<(&'a Provider, &'a str), Error> {

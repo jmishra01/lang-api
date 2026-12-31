@@ -9,6 +9,7 @@ How to call models from a Rust program. For the details of a type, see the
 - [Let the model call your functions](#let-the-model-call-your-functions)
 - [Read a reply into your own type](#read-a-reply-into-your-own-type)
 - [Send images and files](#send-images-and-files)
+- [Compare texts by meaning](#compare-texts-by-meaning)
 - [Handle failures](#handle-failures)
 - [Choose the providers yourself](#choose-the-providers-yourself)
 - [Use what only one provider has](#use-what-only-one-provider-has)
@@ -208,6 +209,39 @@ fn compare() -> std::io::Result<Request> {
 ```
 
 Bytes are sent again on every turn of a conversation. A URL has to be one that the provider can reach.
+
+## Compare texts by meaning
+
+`Client::embed` turns each text into a vector. Texts that mean similar things get vectors that point the same way,
+which is how to search your own documents without matching words:
+
+```rust,no_run
+use lang_api::{Client, EmbedRequest};
+
+#[tokio::main]
+async fn main() -> Result<(), lang_api::Error> {
+    let texts = ["How do I get my money back?", "Refunds take five days.", "We ship to Norway."];
+    let request = EmbedRequest::new("openai:text-embedding-3-small").texts(texts);
+    let vectors = Client::from_env().embed(&request).await?.vectors;
+
+    for (text, vector) in texts.iter().zip(&vectors).skip(1) {
+        println!("{:.2} {text}", closeness(&vectors[0], vector));
+    }
+    Ok(())
+}
+
+/// The cosine of the angle between them: 1 for the same direction.
+fn closeness(a: &[f32], b: &[f32]) -> f32 {
+    let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+    dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
+}
+```
+
+The vectors are in the order of the texts. Keep the model's name with those you store, since vectors of different models
+cannot be compared. `EmbedRequest::dimensions` asks for shorter ones.
+
+This works with OpenAI, and with Ollama, vLLM and others that speak its format. Anthropic has no embeddings, and
+Gemini's are not supported yet: both return `Error::Unsupported`.
 
 ## Handle failures
 
