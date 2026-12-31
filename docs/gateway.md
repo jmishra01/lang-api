@@ -179,6 +179,9 @@ context = 1050000               # tokens of input and output together
 output = 128000
 ```
 
+Without this, the next model is tried once a provider says that the request is too long for the first.
+Gemini is reported not to say so, so set limits for its models.
+
 ## Cache, protect and watch
 
 ```toml

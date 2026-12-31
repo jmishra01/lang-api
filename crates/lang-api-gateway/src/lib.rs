@@ -871,6 +871,18 @@ async fn attempt(
             continue;
         }
         count_failure(&gateway.metrics, model, &error);
+        // Another may have room. This one is well, so it is not passed over for other requests.
+        if let Some(body) = too_long(&error) {
+            if !last {
+                eprintln!("the request is too long for {model}, trying the next target");
+            }
+            // That it did not fit here says less than why another failed.
+            failed.get_or_insert_with(|| match &error {
+                Error::Api { status: 200, .. } => Failure::new(StatusCode::BAD_REQUEST, body),
+                _ => Failure::provider(&error),
+            });
+            continue;
+        }
         let Some(asked) = passing(&error) else {
             // That it did not fit a small one says less than why those with room failed.
             let earlier = failed.filter(|_| at >= roomy);
@@ -934,6 +946,33 @@ fn kind(error: &Error) -> String {
     match error {
         Error::Api { status, .. } => status.to_string(),
         _ => "transport".to_owned(),
+    }
+}
+
+/// What a provider said, if it was that the request is too long for the model. Each says it in its
+/// own way, and some inside a reply that began with success.
+fn too_long(error: &Error) -> Option<&str> {
+    const SIGNS: [&str; 8] = [
+        "context_length_exceeded",              // OpenAI, Groq
+        "maximum context length",               // vLLM, DeepSeek, OpenRouter, Mistral
+        "max_model_len",                        // vLLM, for the output asked for
+        "exceeds the available context size",   // llama.cpp
+        "longer than the context length",       // Ollama
+        "prompt is too long",                   // Anthropic
+        "exceed context limit",                 // Anthropic, with the output asked for
+        "exceeds the maximum number of tokens", // Gemini, though not its Interactions API
+    ];
+    match error {
+        Error::Api { status: 413, body, .. } => Some(body),
+        Error::Api {
+            status: 200 | 400 | 422,
+            body,
+            ..
+        } => {
+            let said = body.to_lowercase();
+            SIGNS.iter().any(|sign| said.contains(sign)).then_some(body)
+        }
+        _ => None,
     }
 }
 
