@@ -94,6 +94,10 @@ goes to the second. The size is a guess from the length of the text, on the high
 `max_tokens` asked for. So a model that looks too small is not ruled out: it is tried last, and
 alone it is tried as before. Whether the request fits is then for its provider to say.
 
+With or without limits, when a provider says that a request is too long for its model, the next one is
+tried. Limits save that first call. They are needed for `gemini`, whose API is reported to say only
+that the input is invalid.
+
 ### Keys and rate limits
 
 To give each caller their own gateway key, name the keys, and the teams that share a limit:
@@ -267,8 +271,10 @@ this feature.
 
 The next target of a name is tried when one is rate limited, returns a server error or no usable
 reply, refuses the gateway's key or cannot be reached, and when it cannot express something in the
-request. Any other refusal goes back to the client at once. A failed target is then passed over for the cooldown, or
-longer if its provider asks, and only tried when nothing else is left.
+request or says that the request is too long. Any other refusal goes back to the client at once.
+
+A failed target is then passed over for the cooldown, or longer if its provider asks, and only tried
+when nothing else is left. One that could not express a request, or had no room for it, is not.
 
 A provider's message reaches the client when it is about the request (status 400, 404, 413 or 422).
 Others can name your account, so they are logged and replaced.

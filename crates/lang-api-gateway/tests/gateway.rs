@@ -929,6 +929,107 @@ async fn a_failure_is_not_hidden_by_a_model_that_was_too_small() {
     assert!(requests[0].contains("\"large\"") && requests[1].contains("\"small\""));
 }
 
+/// `any` tries `openai:small`, then `chat:large`. Nothing says how much either takes.
+async fn unmeasured(provider: &str) -> String {
+    let client = Client::new()
+        .provider_at("openai", OpenAi, "secret", provider)
+        .provider_at("chat", OpenAiChat::default(), "secret", provider)
+        .max_retries(0);
+    let mut setup = Setup::new(client);
+    let targets = vec![Target::new("openai:small"), Target::new("chat:large")];
+    setup.routing = Routing::new([("any".to_owned(), targets)].into(), Duration::from_secs(60));
+    format!("{}/v1/chat/completions", start(setup).await)
+}
+
+const TOO_LONG: &str = r#"{"error":{"message":"Your input exceeds the context window of this model.","type":"invalid_request_error","param":"input","code":"context_length_exceeded"}}"#;
+
+#[tokio::test]
+async fn a_request_too_long_for_one_model_goes_to_the_next() {
+    // OpenAI's Responses API says so inside a stream that began with success.
+    let streamed = format!(
+        "data: {{\"type\":\"response.created\",\"response\":{{}}}}\n\ndata: {}\n\n",
+        TOO_LONG.replacen('{', "{\"type\":\"error\",", 1)
+    );
+    let (provider, requests) = serve_each(
+        vec![
+            ("400 Bad Request", "", TOO_LONG),
+            ("200 OK", "", CHAT_REPLY),
+            ("200 OK", "", streamed.as_str()),
+            ("200 OK", "", CHAT_STREAM),
+            ("400 Bad Request", "", TOO_LONG),
+            ("200 OK", "", CHAT_REPLY),
+        ]
+        .into_iter()
+        .map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned()))
+        .collect(),
+    );
+    let url = unmeasured(&provider).await;
+    let mut stream = ask("any");
+    stream["stream"] = json!(true);
+
+    assert_eq!(post(url.clone(), &ask("any")).await.status(), 200);
+    let text = post(url.clone(), &stream).await.text().await.unwrap();
+    assert!(text.contains("\"content\":\"hello\""), "{text}");
+    assert_eq!(post(url, &ask("any")).await.status(), 200);
+
+    // The first is well, so it stays first for the requests that follow.
+    let small: Vec<bool> = requests
+        .join()
+        .unwrap()
+        .iter()
+        .map(|request| request.contains("\"small\""))
+        .collect();
+    assert_eq!(small, [true, false, true, false, true, false]);
+}
+
+#[tokio::test]
+async fn each_providers_way_of_saying_too_long_is_known() {
+    let sayings = [
+        "This model's maximum context length is 8192 tokens. However, your prompt contains 9000 input tokens",
+        "max_tokens=9000 cannot be greater than max_model_len=8192",
+        "request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it",
+        "the prompt is longer than the context length currently available to the model; shorten the prompt",
+        "prompt is too long: 208310 tokens > 200000 maximum",
+        "input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000",
+        "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+    ];
+    let refusal = |status: &str, message: &str| {
+        let body = json!({ "error": { "message": message } }).to_string();
+        (status.to_owned(), String::new(), body)
+    };
+    let reply = || ("200 OK".to_owned(), String::new(), CHAT_REPLY.to_owned());
+    let mut replies: Vec<_> = sayings
+        .iter()
+        .flat_map(|saying| [refusal("400 Bad Request", saying), reply()])
+        .collect();
+    replies.extend([refusal("413 Payload Too Large", "too large"), reply()]);
+    let (provider, requests) = serve_each(replies);
+    let url = unmeasured(&provider).await;
+
+    for saying in sayings.into_iter().chain(["413"]) {
+        assert_eq!(post(url.clone(), &ask("any")).await.status(), 200, "{saying}");
+    }
+    requests.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_request_too_long_for_every_model_is_the_clients_to_mend() {
+    let (provider, requests) = serve_each(vec![
+        ("400 Bad Request", "", TOO_LONG),
+        ("400 Bad Request", "", TOO_LONG),
+        ("400 Bad Request", "", TOO_LONG),
+        ("503 Service Unavailable", "", r#"{"error":"busy"}"#),
+    ]);
+    let url = unmeasured(&provider).await;
+
+    let reply = post(url.clone(), &ask("any")).await;
+    assert_eq!(reply.status(), 400);
+    assert!(message_of(reply).await.contains("context_length_exceeded"));
+    // The larger one may be back later, which a 400 would hide.
+    assert_eq!(post(url, &ask("any")).await.status(), 503);
+    requests.join().unwrap();
+}
+
 #[tokio::test]
 async fn an_interactions_client_reaches_another_provider() {
     let (provider, requests) = serve_each(vec![
