@@ -7,7 +7,7 @@ An early release.
 OPENAI_API_KEY=... ANTHROPIC_API_KEY=... cargo run -p lang-api-gateway
 ```
 
-It serves `POST /v1/chat/completions` (OpenAI), `POST /v1/messages` (Anthropic) and
+It serves `POST /v1/chat/completions` and `POST /v1/responses` (OpenAI), `POST /v1/messages` (Anthropic) and
 `POST /v1beta/models/{model}:generateContent` (Gemini, also under `/v1`), and each can call any
 provider, named as `provider:model`:
 
@@ -254,7 +254,7 @@ before it crosses a network.
   else there, such as `web_search_options`, `service_tier` and `store`, are refused unless the
   provider's `pass` names them. So is any field the gateway does not know.
 - A field with no common meaning, such as `top_p`, is passed on only to a provider that speaks the
-  client's format (`openai-chat` or `anthropic`), and is refused otherwise. No provider speaks
+  client's format (`openai-chat`, `openai` for the Responses API, or `anthropic`), and is refused otherwise. No provider speaks
   `generateContent`, so Gemini clients always get the refusal, for `safetySettings` and `topP`
   too.
 - From Gemini requests, thoughts and thought signatures in the history, and the described return
@@ -265,5 +265,13 @@ before it crosses a network.
   them, so the reply means the same but may cost more.
 - Tokens written to Anthropic's cache are reported as ordinary input tokens to clients of other
   formats.
+- The Responses API is served without what the provider would have to remember: `previous_response_id`
+  and `conversation` are refused unless `pass` names them, and items or files given by id always.
+  Send the whole conversation in `input`. Do not pass `previous_response_id` where callers must be
+  kept apart: the provider lets any of them continue any other's conversation.
+- From Responses requests, only function tools are taken. Strict ones reach an `openai` provider only.
+- Reasoning items reach an `openai` provider only, and streamed replies do not include them.
+- OpenAI keeps the replies of its Responses API unless a request says `store: false`. Other providers
+  are not told.
 - Thinking blocks a client sends back reach Anthropic only. Streamed replies do not include them.
 - Request headers such as `anthropic-beta` are not passed on.

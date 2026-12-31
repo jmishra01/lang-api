@@ -1,4 +1,4 @@
-//! An HTTP server that accepts OpenAI Chat Completions, Anthropic Messages and Gemini
+//! An HTTP server that accepts OpenAI Chat Completions and Responses, Anthropic Messages and Gemini
 //! `generateContent` requests and sends each to the provider named in its `provider:model` string.
 
 pub mod access;
@@ -28,7 +28,7 @@ use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::stream;
-use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAiChat, ServerProtocol, StreamEncoder};
+use lang_api::protocol::{Anthropic, GenerateContent, Incoming, OpenAi, OpenAiChat, ServerProtocol, StreamEncoder};
 use lang_api::{Client, Error, Event, EventStream, Part, Request, Usage};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -71,6 +71,8 @@ const HARMLESS: [&str; 18] = [
     "top_p",
     "user",
 ];
+/// The same for the Responses format, whose codec lets only harmless settings into the first three.
+const HARMLESS_RESPONSES: [&str; 4] = ["reasoning", "text", "tools", "truncation"];
 /// The output, in tokens, that a request is taken to need when it sets no limit.
 const UNSTATED_OUTPUT: u64 = 4096;
 /// The input, in tokens, that an image or a file is taken to be.
@@ -80,6 +82,7 @@ const ATTACHMENT: u64 = 2000;
 #[derive(Clone, Copy)]
 enum Format {
     OpenAi,
+    Responses,
     Anthropic,
     Gemini,
 }
@@ -88,6 +91,7 @@ impl Format {
     fn codec(self) -> Box<dyn ServerProtocol> {
         match self {
             Self::OpenAi => Box::new(OpenAiChat::default()),
+            Self::Responses => Box::new(OpenAi),
             Self::Anthropic => Box::new(Anthropic),
             Self::Gemini => Box::new(GenerateContent),
         }
@@ -119,14 +123,29 @@ impl Format {
         };
         let error = json!({ "type": kind, "message": message });
         match self {
-            Self::OpenAi => json!({ "error": error }),
+            Self::OpenAi | Self::Responses => json!({ "error": error }),
             _ => json!({ "type": "error", "error": error }),
+        }
+    }
+
+    /// An error in a stream of which `sent` events have gone out.
+    fn stream_error(self, failure: &Failure, sent: usize) -> Value {
+        let body = self.error_body(failure.status, &failure.message);
+        match self {
+            Self::Responses => json!({
+                "type": "error",
+                "code": body["error"]["type"],
+                "message": failure.message,
+                "param": null,
+                "sequence_number": sent,
+            }),
+            _ => body,
         }
     }
 
     fn frame(self, data: &Value) -> Frame {
         let frame = match (self, data["type"].as_str()) {
-            (Self::Anthropic, Some(name)) => Frame::default().event(name),
+            (Self::Anthropic | Self::Responses, Some(name)) => Frame::default().event(name),
             _ => Frame::default(),
         };
         frame.data(data.to_string())
@@ -340,7 +359,7 @@ impl Gateway {
     }
 }
 
-/// `POST /v1/chat/completions`, `POST /v1/messages` and, under `/v1` and `/v1beta`,
+/// `POST /v1/chat/completions`, `POST /v1/responses`, `POST /v1/messages` and, under `/v1` and `/v1beta`,
 /// `POST models/{model}:generateContent` and `:streamGenerateContent?alt=sse`, served by the
 /// providers of the client. A name that the routing knows goes to its targets: the next is tried
 /// when one is rate limited, fails or cannot be reached.
@@ -375,6 +394,10 @@ pub fn router(setup: Setup) -> Router {
         .route(
             "/v1/chat/completions",
             post(|state, headers, request| handle(Format::OpenAi, None, state, headers, request)),
+        )
+        .route(
+            "/v1/responses",
+            post(|state, headers, request| handle(Format::Responses, None, state, headers, request)),
         )
         .route(
             "/v1/messages",
@@ -920,7 +943,9 @@ fn addressed(
             .iter()
             .filter(|(field, value)| {
                 // Asking for nothing to be kept is harmless too.
-                let harmless = HARMLESS.contains(&field.as_str()) || (*field == "store" && **value == false);
+                let harmless = HARMLESS.contains(&field.as_str())
+                    || (spoken == OpenAi.format() && HARMLESS_RESPONSES.contains(&field.as_str()))
+                    || (*field == "store" && **value == false);
                 !harmless && !passed.contains(field)
             })
             .map(|(field, _)| field.as_str())
@@ -945,8 +970,8 @@ fn addressed(
 
 /// Sends each event on as it arrives. Dropping the response drops the request to the provider.
 fn reply_stream(format: Format, first: Option<Event>, events: Metered, encoder: Box<dyn StreamEncoder>) -> Response {
-    let frames = stream::unfold(Some((first, events, encoder)), move |state| async move {
-        let (first, mut events, mut encoder) = state?;
+    let frames = stream::unfold(Some((first, events, encoder, 0)), move |state| async move {
+        let (first, mut events, mut encoder, sent) = state?;
         let next = match first {
             Some(event) => Ok(Some(event)),
             None => events.next().await,
@@ -965,12 +990,11 @@ fn reply_stream(format: Format, first: Option<Event>, events: Metered, encoder: 
                 if done && matches!(format, Format::OpenAi) {
                     frames.push(Frame::default().data("[DONE]"));
                 }
-                (frames, (!done).then_some((None, events, encoder)))
+                (frames, (!done).then_some((None, events, encoder, sent + data.len())))
             }
             // The status is already sent, so the error goes in the stream, which then ends.
             Err(error) => {
-                let failure = Failure::provider(&error);
-                let data = format.error_body(failure.status, &failure.message);
+                let data = format.stream_error(&Failure::provider(&error), sent);
                 (vec![format.frame(&data)], None)
             }
         };

@@ -84,7 +84,10 @@ fn is_file(fields: &Map<String, Value>) -> bool {
 
 /// Encoded bytes and signatures, which changing would break.
 fn is_opaque(name: &str, file: bool) -> bool {
-    matches!(name, "signature" | "thoughtSignature" | "thought_signature") || (file && name == "data")
+    matches!(
+        name,
+        "signature" | "thoughtSignature" | "thought_signature" | "encrypted_content"
+    ) || (file && name == "data")
 }
 
 /// The text with its secrets replaced, and how many there were, if there were any.

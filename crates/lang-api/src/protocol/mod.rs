@@ -20,6 +20,8 @@ mod openai;
 mod openai_chat;
 #[cfg(feature = "openai")]
 mod openai_chat_server;
+#[cfg(feature = "openai")]
+mod openai_server;
 #[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
 mod reverse;
 
@@ -34,8 +36,8 @@ pub use openai::OpenAi;
 #[cfg(feature = "openai")]
 pub use openai_chat::OpenAiChat;
 
-/// A wire format as a server that accepts its requests needs it. `OpenAiChat` and `Anthropic`
-/// are also [`Protocol`]s; `GenerateContent` is only this.
+/// A wire format as a server that accepts its requests needs it. `OpenAi`, `OpenAiChat` and
+/// `Anthropic` are also [`Protocol`]s; `GenerateContent` is only this.
 pub trait ServerProtocol: Send + Sync {
     /// The [`Protocol::name`] of the providers that speak this format, so that a server knows
     /// when it can pass on [`Incoming::untranslated`].
@@ -78,7 +80,8 @@ pub struct Incoming {
     /// otherwise.
     pub untranslated: Map<String, Value>,
     /// Top-level fields as they arrived, holding settings that [`Request`] has no place for but
-    /// that change only the cost, such as Anthropic's cache breakpoints on blocks. A server
+    /// that do not change the reply, such as Anthropic's cache breakpoints on blocks or OpenAI's
+    /// `store: false`. A server
     /// should move them to [`Request::extra`] if the provider speaks this protocol, where they
     /// replace the translated fields, and can ignore them otherwise.
     pub verbatim: Map<String, Value>,

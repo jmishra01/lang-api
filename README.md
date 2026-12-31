@@ -88,7 +88,7 @@ cargo test -p lang-api --test live openai -- --ignored
 
 Each provider is a `Protocol`: a pure translation between shared types and one wire format, with no HTTP in it.
 The client uses it in one direction. The [gateway](https://github.com/jmishra01/lang-api/blob/main/crates/lang-api-gateway/README.md) uses the same code
-in the other, to accept requests in the OpenAI Chat Completions, Anthropic Messages and Gemini `generateContent` formats.
+in the other, to accept requests in the OpenAI Chat Completions and Responses, Anthropic Messages and Gemini `generateContent` formats.
 
 | Crate | Role |
 |---|---|
