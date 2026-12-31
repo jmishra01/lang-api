@@ -48,7 +48,7 @@ async fn error_status_keeps_the_body() {
 async fn bad_model_strings_are_rejected() {
     let client = Client::new();
 
-    let no_prefix = client.send(&Request::new("gpt-4o-mini")).await;
+    let no_prefix = client.send(&Request::new("gpt-6-luna")).await;
     let unknown = client.send(&Request::new("nope:model")).await;
 
     assert!(matches!(no_prefix, Err(Error::InvalidModel(_))));

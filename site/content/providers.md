@@ -29,6 +29,9 @@ A setting that a provider cannot express returns `Error::Unsupported` before any
 This is what `lang-api` accepts. A model or server may still refuse a setting. The offline tests replay
 recorded replies for the OpenAI APIs and hand-written ones for the others.
 
+OpenAI limits some models further. `gpt-6-luna`, for one, takes tools through `openai-chat` only with
+`Effort::Off`; through `openai` it takes them at any level it has.
+
 ## Compatible servers
 
 `openai-chat` also reaches Ollama, vLLM, Groq, DeepSeek, OpenRouter and other servers that speak

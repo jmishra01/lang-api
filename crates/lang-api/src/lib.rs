@@ -21,7 +21,7 @@
 //!
 //! let picture = Part::Image(Source::url("https://example.com/cat.png"));
 //! let question = Part::Text("What is this?".into());
-//! let request = Request::new("openai:gpt-4o-mini").message(Message::new(Role::User, vec![picture, question]));
+//! let request = Request::new("openai:gpt-6-luna").message(Message::new(Role::User, vec![picture, question]));
 //! ```
 //!
 //! With the `schemars` feature, `Client::extract` reads a reply into your own type.

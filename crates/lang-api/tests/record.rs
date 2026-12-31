@@ -13,8 +13,8 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use lang_api::Request;
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
+use lang_api::{Effort, Request};
 
 async fn record(provider: &str, protocol: &dyn Protocol, key: &str, model: &str) {
     let key = std::env::var(key).unwrap_or_else(|_| panic!("{key} is not set"));
@@ -23,7 +23,12 @@ async fn record(provider: &str, protocol: &dyn Protocol, key: &str, model: &str)
         .join(provider);
     fs::create_dir_all(&folder).unwrap();
 
-    let scenarios: [(&str, Request); 2] = [("text", common::text(model)), ("tool", common::tool(model))];
+    let mut tool = common::tool(model);
+    if provider == "openai-chat" {
+        // The model takes tools in Chat Completions only without reasoning.
+        tool = tool.effort(Effort::Off);
+    }
+    let scenarios: [(&str, Request); 2] = [("text", common::text(model)), ("tool", tool)];
     for (name, request) in scenarios {
         for (file, body) in [
             (format!("{name}.json"), protocol.encode(model, &request).unwrap()),
@@ -58,13 +63,13 @@ async fn record(provider: &str, protocol: &dyn Protocol, key: &str, model: &str)
 #[tokio::test]
 #[ignore = "calls the real API and overwrites the recordings"]
 async fn openai() {
-    record("openai", &OpenAi, "OPENAI_API_KEY", "gpt-4o-mini").await;
+    record("openai", &OpenAi, "OPENAI_API_KEY", "gpt-6-luna").await;
 }
 
 #[tokio::test]
 #[ignore = "calls the real API and overwrites the recordings"]
 async fn openai_chat() {
-    record("openai-chat", &OpenAiChat::default(), "OPENAI_API_KEY", "gpt-4o-mini").await;
+    record("openai-chat", &OpenAiChat::default(), "OPENAI_API_KEY", "gpt-6-luna").await;
 }
 
 #[tokio::test]

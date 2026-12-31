@@ -1,0 +1,40 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove API keys from anything you paste. For a vulnerability, use the Security tab instead.
+  - type: dropdown
+    id: crate
+    attributes:
+      label: Part
+      options: [lang-api, lang-api-cli, lang-api-gateway, lang-api-agent, Documentation]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: 0.3.1
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Provider and model
+      placeholder: openai:gpt-6-luna
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest program, command or config file that shows it.
+    validations:
+      required: true

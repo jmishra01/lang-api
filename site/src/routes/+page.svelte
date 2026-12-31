@@ -1,15 +1,15 @@
 <script>
   import { resolve } from '$app/paths';
-  import * as samples from '#lib/samples.js';
+  import Meta from '#lib/Meta.svelte';
 
   let { data } = $props();
   const doc = (slug) => resolve('/docs/[...slug]/', { slug });
 </script>
 
-<svelte:head>
-  <title>lang-api: one API for many LLM providers, in Rust</title>
-  <meta name="description" content="A Rust library, command line tool, gateway and agent loop that give one API over OpenAI, Anthropic, Gemini and compatible servers.">
-</svelte:head>
+<Meta
+  title="lang-api: one API for many LLM providers, in Rust"
+  description="A Rust library, command line tool, gateway and agent loop that give one API over OpenAI, Anthropic, Gemini and compatible servers."
+/>
 
 <main>
 
@@ -19,13 +19,13 @@
   <p class="lead">A Rust library, command line tool, gateway and agent loop over OpenAI, Anthropic, Gemini and compatible servers.</p>
   <p class="actions">
     <a class="button primary" href="#use">Quick start</a>
-    <a class="button" href={doc('library')}>Read the docs</a>
+    <a class="button" href={resolve('/docs/')}>Read the docs</a>
   </p>
 </section>
 
 <section class="wrap" id="how">
   <h2>How it works</h2>
-  <p>Each wire format has one codec between it and a set of shared types. The library runs a codec forwards to call a provider. The gateway runs the same code backwards to accept requests. N client formats and M providers need N + M codecs, not N &times; M converters.</p>
+  <p>Each wire format has one codec between it and a set of shared types. The library runs a codec forwards to call a provider. The gateway runs codecs backwards to accept requests. OpenAI and Anthropic each use one codec both ways; Gemini has a format for each direction. N client formats and M providers need N + M codecs, not N &times; M converters.</p>
 
   <figure class="flow">
     <ol>
@@ -63,38 +63,38 @@
 <section class="wrap" id="use">
   <h2>Four ways to use it</h2>
   <p>Models are named <code>provider:model</code>, so changing provider means changing one string. Building needs Rust 1.95 or newer.</p>
-  <p class="note">Coming from an earlier version? The API has changed; see the <a href="https://github.com/jmishra01/lang-api/blob/main/CHANGELOG.md">changelog</a>.</p>
+  <p class="note">Coming from an earlier version? The API has changed; see the <a href={doc('changelog')}>changelog</a>.</p>
 
   <article id="library">
     <h3>Library</h3>
-    <pre><code>{samples.libraryToml}</code></pre>
-    <pre><code>{samples.libraryRust}</code></pre>
+    {@html data.samples.libraryToml}
+    {@html data.samples.libraryRust}
     <p><a href={doc('library')}>Read the library guide</a></p>
   </article>
 
   <article id="cli">
     <h3>Command line</h3>
-    <pre><code>{samples.cli}</code></pre>
+    {@html data.samples.cli}
     <p><a href={doc('cli')}>Read the command line guide</a></p>
   </article>
 
   <article id="gateway">
     <h3>Gateway</h3>
     <p>An HTTP server for the OpenAI, Anthropic and Gemini request formats. Each can call any provider.</p>
-    <pre><code>{samples.gatewayRun}</code></pre>
+    {@html data.samples.gatewayRun}
     <p>Then send it an Anthropic-format request that OpenAI answers:</p>
-    <pre><code>{samples.gatewayCurl}</code></pre>
+    {@html data.samples.gatewayCurl}
     <p>Or run the container image, which is built for x86-64. It needs a gateway key, because inside a container the gateway listens to others:</p>
-    <pre><code>{samples.gatewayDocker}</code></pre>
-    <p>See the <a href="https://github.com/jmishra01/lang-api/tree/main/crates/lang-api-gateway#container">container instructions</a> for using a config file.</p>
-    <p><a href={doc('gateway')}>Read the gateway guide</a></p>
+    {@html data.samples.gatewayDocker}
+    <p>See the <a href="{doc('gateway/reference')}#container">container instructions</a> for using a config file.</p>
+    <p><a href={doc('gateway')}>Read the gateway guide</a>, or see <a href={doc('gateway/benchmarks')}>what it adds to a request</a>.</p>
   </article>
 
   <article id="agents">
     <h3>Agents</h3>
     <p>A loop that asks the model, runs the tools it calls and asks again, until it answers or reaches a limit.</p>
-    <pre><code>{samples.agentToml}</code></pre>
-    <pre><code>{samples.agentRust}</code></pre>
+    {@html data.samples.agentToml}
+    {@html data.samples.agentRust}
     <p><a href={doc('agents')}>Read the agents page</a></p>
   </article>
 </section>

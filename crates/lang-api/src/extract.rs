@@ -28,7 +28,7 @@ impl Client {
     ///     country: String,
     /// }
     ///
-    /// let request = Request::new("openai:gpt-4o-mini").user("Where is Pune?");
+    /// let request = Request::new("openai:gpt-6-luna").user("Where is Pune?");
     /// let (city, _) = Client::from_env().extract::<City>(&request).await?;
     /// # Ok(())
     /// # }
