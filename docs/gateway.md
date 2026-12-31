@@ -11,6 +11,7 @@ setting is described in the [gateway's README](../crates/lang-api-gateway/README
 - [Give each caller a key](#give-each-caller-a-key)
 - [Set a budget](#set-a-budget)
 - [Handle long requests](#handle-long-requests)
+- [Serve embeddings](#serve-embeddings)
 - [Cache, protect and watch](#cache-protect-and-watch)
 - [Run it in a container](#run-it-in-a-container)
 - [If it does not work](#if-it-does-not-work)
@@ -181,6 +182,33 @@ output = 128000
 
 Without this, the next model is tried once a provider says that the request is too long for the first.
 Gemini is reported not to say so, so set limits for its models.
+
+## Serve embeddings
+
+Programs that search by meaning can get their vectors through the gateway too, with the same keys and budgets. Name
+the model, and add the name to the `models` of the keys and teams that may use it:
+
+```toml
+# Add this line to the [models] you have, and the name to [keys.web].
+[models]
+search = "openai:text-embedding-3-small"
+
+[keys.web]
+models = ["fast", "safe", "search"]
+
+[prices."openai:text-embedding-3-small"]   # for keys with a budget
+input = 0.02
+output = 0
+```
+
+Then point an OpenAI client at the gateway, or try it from a terminal:
+
+```bash
+curl http://127.0.0.1:4000/v1/embeddings -H "authorization: Bearer $WEB_KEY" -H 'content-type: application/json' \
+  -d '{"model": "search", "input": ["How do I get my money back?"]}'
+```
+
+The README says [what differs from chat](../crates/lang-api-gateway/README.md#embeddings).
 
 ## Cache, protect and watch
 

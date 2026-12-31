@@ -833,6 +833,7 @@ name = "lang-api-gateway"
 version = "0.3.2"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "futures-util",
  "hyper",
  "hyper-util",
