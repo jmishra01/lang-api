@@ -387,7 +387,9 @@ async fn a_key_over_its_limit_is_told_to_wait() {
         (first.status(), second.status().as_u16()),
         (reqwest::StatusCode::OK, 429)
     );
-    assert_eq!(second.headers()["retry-after"], "60");
+    // A minute, less the time since the first.
+    let wait: u64 = second.headers()["retry-after"].to_str().unwrap().parse().unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
     assert_eq!(json_of(second).await["error"]["type"], "rate_limit_error");
     // The one turned away never reached the provider.
     assert_eq!(requests.join().unwrap().len(), 1);
