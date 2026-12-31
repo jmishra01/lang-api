@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use lang_api_gateway::routing::{Routing, Target};
+use lang_api_gateway::routing::{Limits, Routing, Target};
 
 fn weighted(model: &str, weight: u32) -> Target {
     Target {
@@ -36,4 +36,19 @@ fn a_target_that_failed_goes_last_until_it_has_rested() {
     let never = routing(vec![Target::new("a"), Target::new("b")], 0);
     never.failed("a", None);
     assert_eq!(never.plan("m"), ["a", "b"]);
+}
+
+#[test]
+fn a_model_without_limits_has_room_for_anything() {
+    let limits = Limits {
+        context: 100,
+        output: Some(20),
+    };
+    let routing = Routing::default().limits([("a:m".to_owned(), limits)].into());
+
+    assert!(routing.has_room("a:m", 80, 20));
+    assert!(!routing.has_room("a:m", 81, 20));
+    assert!(!routing.has_room("a:m", 1, 21));
+    assert!(!routing.has_room("a:m", u64::MAX, 1));
+    assert!(routing.has_room("b:m", u64::MAX, 1));
 }

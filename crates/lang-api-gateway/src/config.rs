@@ -12,7 +12,7 @@ use crate::Setup;
 use crate::access::{Access, Caller, Owner};
 use crate::cache::Cache;
 use crate::guard::{Guardrail, RedactSecrets};
-use crate::routing::{COOLDOWN, Routing, Target};
+use crate::routing::{COOLDOWN, Limits, Routing, Target};
 use crate::spend::{Budget, Period, Price, Spend};
 
 /// Room for replies, unless set otherwise.
@@ -32,6 +32,8 @@ struct File {
     teams: BTreeMap<String, Team>,
     #[serde(default)]
     prices: BTreeMap<String, Cost>,
+    #[serde(default)]
+    limits: HashMap<String, Limits>,
     spend: Option<Store>,
     cache: Option<Keep>,
     #[serde(default)]
@@ -220,6 +222,14 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         }
         models.insert(name, targets);
     }
+    for (model, limits) in &file.limits {
+        client
+            .protocol_of(model)
+            .map_err(|error| format!("limits of {model:?}: {error}"))?;
+        if limits.context == 0 || limits.output == Some(0) {
+            return Err(format!("limits of {model:?}: a limit must be above 0"));
+        }
+    }
     let cooldown = file.routing.cooldown_seconds.map_or(COOLDOWN, Duration::from_secs);
     let metrics = file.metrics.map(|scrape| scrape.keys);
     for name in metrics.iter().flatten() {
@@ -276,7 +286,7 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
     }
     Ok(Setup {
         client,
-        routing: Routing::new(models, cooldown),
+        routing: Routing::new(models, cooldown).limits(file.limits),
         access,
         spend,
         cache,

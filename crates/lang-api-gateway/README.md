@@ -72,6 +72,21 @@ cooldown_seconds = 30       # the default; 0 turns it off
 Only the providers in the file are used. A client can ask for `fast` or for any
 `provider:model`. A key written into the file is refused.
 
+### Context limits
+
+Set how much models take to have long requests go to one with room for them. No limits are built in.
+
+```toml
+[limits."local:llama3.2"]   # the provider:model a request goes to, not a shorter name
+context = 8192              # tokens of input and output together
+output = 2048               # optional: the most output
+```
+
+With `safe = ["local:llama3.2", "openai:gpt-4o-mini"]`, a request that may be too long for the first
+goes to the second. The size is a guess from the length of the text, on the high side, plus the
+`max_tokens` asked for. So a model that looks too small is not ruled out: it is tried last, and
+alone it is tried as before. Whether the request fits is then for its provider to say.
+
 ### Keys and rate limits
 
 To give each caller their own gateway key, name the keys, and the teams that share a limit:

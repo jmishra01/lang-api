@@ -791,7 +791,16 @@ async fn attempt(
     incoming: &Incoming,
     call: &mut Call,
 ) -> Result<(Answer, String, Option<Hold>), Failure> {
-    let plan = gateway.routing.plan(&incoming.request.model);
+    let usage = expected(&incoming.request);
+    let output = incoming.request.max_output_tokens.map_or(0, u64::from);
+    // Those that may be too small come last. They are not left out, since the size is a guess.
+    let (mut plan, small): (Vec<String>, Vec<String>) = gateway
+        .routing
+        .plan(&incoming.request.model)
+        .into_iter()
+        .partition(|model| gateway.routing.has_room(model, usage.input_tokens, output));
+    let roomy = plan.len();
+    plan.extend(small);
     let (mut failed, mut refused) = (None, None);
     for (at, model) in plan.iter().enumerate() {
         let last = at + 1 == plan.len();
@@ -810,7 +819,7 @@ async fn attempt(
             }
         };
         let hold = if gateway.spend.budgeted(who) {
-            let hold = gateway.spend.hold(who, model, expected(&request), SystemTime::now());
+            let hold = gateway.spend.hold(who, model, usage, SystemTime::now());
             Some(hold.map_err(|refused| match refused {
                 Refused::Spent(period) => spent(period),
                 Refused::Held => Failure {
@@ -844,7 +853,9 @@ async fn attempt(
         }
         count_failure(&gateway.metrics, model, &error);
         let Some(asked) = passing(&error) else {
-            return Err(Failure::provider(&error));
+            // That it did not fit a small one says less than why those with room failed.
+            let earlier = failed.filter(|_| at >= roomy);
+            return Err(earlier.unwrap_or_else(|| Failure::provider(&error)));
         };
         gateway.routing.failed(model, asked);
         // A provider that timed out may still be working on the request.
