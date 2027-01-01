@@ -92,6 +92,21 @@ key_env = "AZURE_OPENAI_API_KEY"
 
 The gateway takes a key for Azure, not yet a Microsoft Entra ID login.
 
+For models in Google Cloud, `login` takes the place of a key. The gateway finds the login as the
+[guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-google-cloud) says, and renews it:
+
+```toml
+[providers.vertex]
+api = "gemini"
+login = "google-cloud"
+base_url = "https://aiplatform.googleapis.com/v1/projects/<project>/locations/global"
+
+[providers.claude]          # Claude models that Anthropic manages in Google Cloud
+api = "anthropic"
+login = "google-cloud"
+base_url = "https://claude.googleapis.com/v1/projects/<project>/locations/global/workspaces/<workspace>/invoke/v1"
+```
+
 ### Context limits
 
 Set how much models take to have long requests go to one with room for them. No limits are built in.

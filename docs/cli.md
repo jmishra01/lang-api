@@ -18,6 +18,7 @@ Set the key of each provider you want to use:
 | `anthropic` | `ANTHROPIC_API_KEY` |
 | `gemini` | `GEMINI_API_KEY` |
 | `azure` | `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_ENDPOINT` |
+| `vertex` | `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, with a login instead of a key |
 
 ```bash
 export OPENAI_API_KEY=...
@@ -76,6 +77,19 @@ lang-api prompt azure:<deployment> "Say hello"
 ```
 
 For a model that only has the Chat Completions API, use `azure-chat:<deployment>`.
+
+## Use a Gemini model in Google Cloud
+
+Log in, and name your project and a location, which is `global`, `us` or `eu`:
+
+```bash
+gcloud auth application-default login
+export GOOGLE_CLOUD_PROJECT=<project>
+export GOOGLE_CLOUD_LOCATION=global
+lang-api prompt vertex:gemini-3.6-flash "Say hello"
+```
+
+`lang-api models vertex` shows the models of your own project, not Google's.
 
 ## Use it in a script
 
