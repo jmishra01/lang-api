@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.6 - 2027-01-01
 
 - An AWS login can take the place of a Bedrock key. With the new `aws` feature, `Auth::aws` finds the login, such as the
   role of a machine in AWS, and makes short-lived keys from it. The command line uses it when a region is set and a key is

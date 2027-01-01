@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -1384,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-agent"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "lang-api",
  "rmcp",
@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-cli"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "lang-api",
  "serde_json",
@@ -1404,7 +1404,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-gateway"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aws-lc-rs",
  "axum",

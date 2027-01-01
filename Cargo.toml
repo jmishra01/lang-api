@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/lang-api", "crates/lang-api-cli", "crates/lang-api-gateway", "crates/lang-api-agent"]
 
 [workspace.package]
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -11,7 +11,7 @@ repository = "https://github.com/jmishra01/lang-api"
 homepage = "https://jmishra01.github.io/lang-api/"
 
 [workspace.dependencies]
-lang-api = { path = "crates/lang-api", version = "0.3.5" }
+lang-api = { path = "crates/lang-api", version = "0.3.6" }
 aws-config = "1.15.1"
 aws-credential-types = "1.4.0"
 aws-sigv4 = "1.8.0"
