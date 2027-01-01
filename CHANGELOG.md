@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.5 - 2027-01-01
 
 - Models in Amazon Bedrock, with a Bedrock key: `bedrock` (Responses API), `bedrock-chat` (Chat Completions) and
   `bedrock-anthropic` (Claude) are providers of `Client::from_env` and the command line when `AWS_BEARER_TOKEN_BEDROCK` and
