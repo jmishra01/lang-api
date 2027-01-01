@@ -59,7 +59,7 @@ shorter names, point `LANG_API_GATEWAY_CONFIG` at a TOML file:
 
 ```toml
 [providers.openai]
-api = "openai"              # openai, openai-chat, anthropic or gemini
+api = "openai"              # openai, openai-chat, azure, azure-chat, anthropic or gemini
 key_env = "OPENAI_API_KEY"  # the variable that holds the key
 
 [providers.local]
@@ -80,6 +80,17 @@ cooldown_seconds = 30       # the default; 0 turns it off
 
 Only the providers in the file are used. A client can ask for `fast` or for any
 `provider:model`. A key written into the file is refused.
+
+For OpenAI models in Azure, give the address of the resource. Models are named as their deployments are:
+
+```toml
+[providers.azure]
+api = "azure"               # or azure-chat, for models that only have the Chat Completions API
+base_url = "https://<resource>.openai.azure.com/openai/v1"
+key_env = "AZURE_OPENAI_API_KEY"
+```
+
+The gateway takes a key for Azure, not yet a Microsoft Entra ID login.
 
 ### Context limits
 

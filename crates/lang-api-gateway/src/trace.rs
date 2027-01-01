@@ -150,7 +150,7 @@ mod on {
             self.ended = true;
         }
 
-        /// `kind` is a status, or `transport`. The provider's message is left out, since it can
+        /// `kind` is a status, `login` or `transport`. The provider's message is left out, since it can
         /// repeat parts of the request.
         pub(crate) fn failed(&mut self, kind: &str) {
             self.span.set_attribute(KeyValue::new("error.type", kind.to_owned()));

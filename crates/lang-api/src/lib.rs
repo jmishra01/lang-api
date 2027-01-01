@@ -34,6 +34,7 @@
 
 pub mod protocol;
 
+mod auth;
 mod client;
 mod embed;
 mod error;
@@ -44,6 +45,7 @@ mod sse;
 mod stream;
 mod types;
 
+pub use auth::Auth;
 pub use client::Client;
 pub use embed::{EmbedRequest, Embeddings};
 pub use error::{Error, HttpError};

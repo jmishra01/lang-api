@@ -134,6 +134,20 @@ fn unset_cache_write_prices_are_those_of_the_provider() {
 }
 
 #[test]
+fn azure_needs_an_address_and_a_key() {
+    let azure = |rest: &str| format!("[providers.a]\napi = \"azure\"\n{rest}");
+    let (url, key) = ("base_url = \"http://localhost\"\n", "key_env = \"KEY\"\n");
+
+    assert!(error(&azure(key)).contains("needs base_url"));
+    assert!(error(&azure(url)).contains("needs key_env"));
+    let client = load(&azure(&format!("{url}{key}")), env).unwrap().client;
+    assert_eq!(client.protocol_of("a:m").unwrap(), "openai-responses");
+    let chat = azure(&format!("{url}{key}")).replace("azure", "azure-chat");
+    let client = load(&chat, env).unwrap().client;
+    assert_eq!(client.protocol_of("a:m").unwrap(), "openai-chat");
+}
+
+#[test]
 fn mistakes_are_reported() {
     let provider = "[providers.a]\napi = \"openai\"\n";
 

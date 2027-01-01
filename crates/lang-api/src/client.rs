@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::RequestBuilder;
-use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::header::HeaderMap;
 use serde_json::Value;
 
 use crate::protocol::Protocol;
 use crate::retry;
-use crate::{EmbedRequest, Embeddings, Error, EventStream, RateLimit, Request, Response};
+use crate::{Auth, EmbedRequest, Embeddings, Error, EventStream, RateLimit, Request, Response};
 
 /// Routes each request to the provider named in its model string.
 #[derive(Clone)]
@@ -24,7 +24,7 @@ pub struct Client {
 #[derive(Clone)]
 struct Provider {
     protocol: Arc<dyn Protocol>,
-    api_key: String,
+    auth: Auth,
     base_url: String,
 }
 
@@ -92,6 +92,9 @@ impl Client {
     /// Also adds `openai-chat`, the Chat Completions API. It is OpenAI's, unless
     /// `OPENAI_CHAT_BASE_URL` names another server; that one only gets `OPENAI_CHAT_API_KEY`,
     /// which it may not need.
+    ///
+    /// With `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` it adds `azure` and `azure-chat`,
+    /// the same two APIs for the models in that Azure resource.
     pub fn from_env() -> Self {
         #[allow(unused_mut)]
         let mut client = Self::new();
@@ -106,6 +109,14 @@ impl Client {
             client = client.provider_at("openai-chat", protocol, key, url);
         } else if let Some(key) = env_value("OPENAI_API_KEY") {
             client = client.provider("openai-chat", crate::protocol::OpenAiChat::default(), key);
+        }
+        #[cfg(feature = "openai")]
+        if let (Some(endpoint), Some(key)) = (env_value("AZURE_OPENAI_ENDPOINT"), env_value("AZURE_OPENAI_API_KEY")) {
+            let url = azure_url(&endpoint);
+            let auth = Auth::header("api-key", key);
+            client = client
+                .provider_with("azure", crate::protocol::OpenAi, auth.clone(), url.clone())
+                .provider_with("azure-chat", crate::protocol::OpenAiChat::default(), auth, url);
         }
         #[cfg(feature = "anthropic")]
         if let Some(key) = env_value("ANTHROPIC_API_KEY") {
@@ -131,15 +142,35 @@ impl Client {
 
     /// Adds a provider served from another URL, such as a proxy or a compatible server.
     pub fn provider_at(
-        mut self,
+        self,
         name: impl Into<String>,
         protocol: impl Protocol + 'static,
         api_key: impl Into<String>,
         base_url: impl Into<String>,
     ) -> Self {
+        self.provider_with(name, protocol, Auth::key(api_key), base_url)
+    }
+
+    /// Adds a provider that takes its key in another way, or a login token that expires. For
+    /// models in Azure:
+    ///
+    /// ```
+    /// use lang_api::protocol::OpenAi;
+    /// use lang_api::{Auth, Client};
+    ///
+    /// let url = "https://<resource>.openai.azure.com/openai/v1";
+    /// let client = Client::new().provider_with("azure", OpenAi, Auth::header("api-key", "<key>"), url);
+    /// ```
+    pub fn provider_with(
+        mut self,
+        name: impl Into<String>,
+        protocol: impl Protocol + 'static,
+        auth: Auth,
+        base_url: impl Into<String>,
+    ) -> Self {
         let provider = Provider {
             protocol: Arc::new(protocol),
-            api_key: api_key.into(),
+            auth,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
         };
         self.providers.insert(name.into(), provider);
@@ -241,13 +272,7 @@ impl Client {
         for (name, value) in provider.protocol.headers() {
             request = request.header(*name, *value);
         }
-        // Local servers often need no key, and some reject an empty one.
-        if !provider.api_key.is_empty() {
-            request = match provider.protocol.api_key_header() {
-                Some(name) => request.header(name, secret(&provider.api_key)?),
-                None => request.bearer_auth(&provider.api_key),
-            };
-        }
+        request = provider.auth.add(request, provider.protocol.as_ref()).await?;
 
         let mut attempt = 0;
         loop {
@@ -286,14 +311,6 @@ fn http(timeout: Duration) -> reqwest::Client {
         .expect("HTTP client setup")
 }
 
-/// A header value that is left out of debug output.
-fn secret(key: &str) -> Result<HeaderValue, Error> {
-    let mut value =
-        HeaderValue::from_str(key).map_err(|_| Error::Unsupported("an API key with control characters".to_owned()))?;
-    value.set_sensitive(true);
-    Ok(value)
-}
-
 fn rate_limit(provider: &Provider, headers: &HeaderMap) -> RateLimit {
     let number = |name: &str| headers.get(name)?.to_str().ok()?.parse().ok();
     let mut limit = provider.protocol.rate_limit(&number);
@@ -313,4 +330,24 @@ async fn api_error(response: reqwest::Response, rate_limit: RateLimit) -> Error 
 #[cfg(any(feature = "openai", feature = "anthropic", feature = "gemini"))]
 fn env_value(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Azure shows the address of a resource both with and without the path of its API.
+#[cfg(feature = "openai")]
+fn azure_url(endpoint: &str) -> String {
+    let endpoint = endpoint.trim_end_matches('/');
+    let resource = endpoint.strip_suffix("/openai/v1").unwrap_or(endpoint);
+    format!("{resource}/openai/v1")
+}
+
+#[cfg(all(test, feature = "openai"))]
+mod tests {
+    use super::azure_url;
+
+    #[test]
+    fn an_azure_address_gets_the_path_once() {
+        for given in ["https://a.openai.azure.com/", "https://a.openai.azure.com/openai/v1/"] {
+            assert_eq!(azure_url(given), "https://a.openai.azure.com/openai/v1");
+        }
+    }
 }

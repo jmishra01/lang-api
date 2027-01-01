@@ -11,6 +11,8 @@ pub enum Error {
     UnknownProvider(String),
     /// The provider cannot express something in the request.
     Unsupported(String),
+    /// The login given to [`Auth::token`](crate::Auth::token) failed, so nothing was sent.
+    Auth(Box<dyn std::error::Error + Send + Sync>),
     /// The request could not be sent or the body was not JSON.
     Http(HttpError),
     /// The provider reported a failure.
@@ -37,6 +39,7 @@ impl fmt::Display for Error {
                 write!(f, "provider {name:?} is not configured; is its API key set?")
             }
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
+            Self::Auth(error) => write!(f, "could not log in to the provider: {error}"),
             Self::Http(error) => write!(f, "request failed: {error}"),
             Self::Api { status, body, .. } => write!(f, "API returned status {status}: {body}"),
             Self::Decode(what) => write!(f, "unexpected response: {what}"),
@@ -48,6 +51,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Auth(error) => Some(error.as_ref()),
             Self::Http(error) => Some(error),
             _ => None,
         }
