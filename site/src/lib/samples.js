@@ -26,7 +26,7 @@ OPENAI_API_KEY=... lang-api-gateway`;
 
 export const gatewayDocker = `export LANG_API_GATEWAY_KEY=...   # clients must send this key
 docker run --rm -p 127.0.0.1:4000:4000 -e LANG_API_GATEWAY_KEY -e OPENAI_API_KEY \\
-  ghcr.io/jmishra01/lang-api-gateway:0.3.5`;
+  ghcr.io/jmishra01/lang-api-gateway:0.3.6`;
 
 export const gatewayCurl = `curl http://127.0.0.1:4000/v1/messages -H 'content-type: application/json' \\
   -d '{"model": "openai:gpt-6-luna", "max_tokens": 1000,
