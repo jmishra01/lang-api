@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 - 2027-01-01
 
 - OpenAI models in Azure: `azure` and `azure-chat` are providers of `Client::from_env` and the command line when
   `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` are set, and can be chosen with `api` in the gateway's config.

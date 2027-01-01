@@ -8,10 +8,15 @@ A model is named `provider:model`. `Client::from_env` adds a provider for each k
 | `openai-chat` | OpenAI Chat Completions | `OPENAI_API_KEY`, or `OPENAI_CHAT_API_KEY` with `OPENAI_CHAT_BASE_URL` |
 | `anthropic` | Anthropic Messages | `ANTHROPIC_API_KEY` |
 | `gemini` | Gemini Interactions | `GEMINI_API_KEY` |
+| `azure` | OpenAI Responses, in Azure | `AZURE_OPENAI_API_KEY`, with `AZURE_OPENAI_ENDPOINT` |
+| `azure-chat` | OpenAI Chat Completions, in Azure | `AZURE_OPENAI_API_KEY`, with `AZURE_OPENAI_ENDPOINT` |
+| `vertex` | Gemini Interactions, in Google Cloud | A login, with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` |
+
+`vertex` needs the `google-cloud` feature in the library. The command line and the gateway have it.
 
 ## What each can express
 
-All four work for text and tool calls, streamed or not, and for JSON that follows a schema.
+All of them work for text and tool calls, streamed or not, and for JSON that follows a schema.
 A setting that a provider cannot express returns `Error::Unsupported` before anything is sent.
 
 | Setting | `openai` | `openai-chat` | `anthropic` | `gemini` |
@@ -27,11 +32,20 @@ A setting that a provider cannot express returns `Error::Unsupported` before any
 | Fallback model on a refusal | No | No | Yes | No |
 | Embeddings (`Client::embed`) | Yes | Yes | No | Not yet |
 
+`azure` accepts what `openai` does, `azure-chat` what `openai-chat` does, and `vertex` what `gemini` does.
+
 This is what `lang-api` accepts. A model or server may still refuse a setting. The offline tests replay
 recorded replies for the OpenAI APIs and hand-written ones for the others.
 
 OpenAI limits some models further. `gpt-6-luna`, for one, takes tools through `openai-chat` only with
 `Effort::Off`; through `openai` it takes them at any level it has.
+
+## Azure and Google Cloud
+
+These have not been tried against the real services yet; please
+[report](https://github.com/jmishra01/lang-api/issues) what does not work. The guide shows how to set up
+[models in Azure](../../docs/library.md#models-in-azure) and
+[models in Google Cloud](../../docs/library.md#models-in-google-cloud), which also covers Claude there.
 
 ## Compatible servers
 
