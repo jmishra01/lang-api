@@ -85,7 +85,7 @@ resource. The [guide](https://github.com/jmishra01/lang-api/blob/main/docs/libra
 ## Amazon Bedrock
 
 With `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION` set, `bedrock:<model>`, `bedrock-chat:<model>` and
-`bedrock-anthropic:<model>` reach models in Bedrock. The [guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-amazon-bedrock) says which to use for a model.
+`bedrock-anthropic:<model>` reach models in Bedrock. An AWS login can take the place of the key. The [guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-amazon-bedrock) says which to use for a model.
 
 ## Google Cloud
 

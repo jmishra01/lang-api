@@ -148,7 +148,7 @@ fn azure_needs_an_address_and_a_key() {
 }
 
 #[test]
-fn bedrock_needs_an_address_and_a_key() {
+fn bedrock_needs_a_place_and_a_key_or_login() {
     for (api, protocol) in [
         ("bedrock", "openai-responses"),
         ("bedrock-chat", "openai-chat"),
@@ -157,10 +157,22 @@ fn bedrock_needs_an_address_and_a_key() {
         let bedrock = |rest: &str| format!("[providers.a]\napi = \"{api}\"\n{rest}");
         let (url, key) = ("base_url = \"http://localhost\"\n", "key_env = \"KEY\"\n");
 
-        assert!(error(&bedrock(key)).contains("needs base_url"));
+        let (region, login) = ("region = \"us-east-1\"\n", "login = \"aws\"\n");
+
+        assert!(error(&bedrock(key)).contains("needs region"));
         assert!(error(&bedrock(url)).contains("needs key_env"));
-        let client = load(&bedrock(&format!("{url}{key}")), env).unwrap().client;
-        assert_eq!(client.protocol_of("a:m").unwrap(), protocol);
+        assert!(error(&bedrock(&format!("{url}{login}"))).contains("needs region"));
+        assert!(error(&bedrock(&format!("{region}{login}{key}"))).contains("both key_env and login"));
+        assert!(error(&bedrock(&format!("{region}login = \"google-cloud\""))).contains("cannot use this login"));
+        for rest in [
+            format!("{url}{key}"),
+            format!("{region}{key}"),
+            format!("{region}{login}"),
+            format!("{region}{url}{login}"),
+        ] {
+            let client = load(&bedrock(&rest), env).unwrap().client;
+            assert_eq!(client.protocol_of("a:m").unwrap(), protocol);
+        }
     }
 }
 
@@ -171,7 +183,10 @@ fn a_google_cloud_login_needs_an_address_and_no_key() {
 
     assert!(error(&google("gemini", "")).contains("needs base_url"));
     assert!(error(&google("gemini", &format!("{url}{key}"))).contains("both key_env and login"));
-    assert!(error(&google("azure", url)).contains("needs key_env"));
+    assert!(error(&google("azure", url)).contains("cannot use this login"));
+    let aws = google("gemini", url).replace("google-cloud", "aws");
+    assert!(error(&aws).contains("cannot use this login"));
+    assert!(error(&google("gemini", &format!("{url}region = \"us\""))).contains("only Bedrock takes"));
     for (api, protocol) in [("gemini", "gemini-interactions"), ("anthropic", "anthropic-messages")] {
         let client = load(&google(api, url), env).unwrap().client;
         assert_eq!(client.protocol_of("a:m").unwrap(), protocol);

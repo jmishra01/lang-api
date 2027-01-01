@@ -10,12 +10,13 @@ A model is named `provider:model`. `Client::from_env` adds a provider for each k
 | `gemini` | Gemini Interactions | `GEMINI_API_KEY` |
 | `azure` | OpenAI Responses, in Azure | `AZURE_OPENAI_API_KEY`, with `AZURE_OPENAI_ENDPOINT` |
 | `azure-chat` | OpenAI Chat Completions, in Azure | `AZURE_OPENAI_API_KEY`, with `AZURE_OPENAI_ENDPOINT` |
-| `bedrock` | OpenAI Responses, in Amazon Bedrock | `AWS_BEARER_TOKEN_BEDROCK`, with `AWS_REGION` |
-| `bedrock-chat` | OpenAI Chat Completions, in Amazon Bedrock | `AWS_BEARER_TOKEN_BEDROCK`, with `AWS_REGION` |
-| `bedrock-anthropic` | Anthropic Messages, in Amazon Bedrock | `AWS_BEARER_TOKEN_BEDROCK`, with `AWS_REGION` |
+| `bedrock` | OpenAI Responses, in Amazon Bedrock | `AWS_BEARER_TOKEN_BEDROCK` or an AWS login, with `AWS_REGION` |
+| `bedrock-chat` | OpenAI Chat Completions, in Amazon Bedrock | `AWS_BEARER_TOKEN_BEDROCK` or an AWS login, with `AWS_REGION` |
+| `bedrock-anthropic` | Anthropic Messages, in Amazon Bedrock | `AWS_BEARER_TOKEN_BEDROCK` or an AWS login, with `AWS_REGION` |
 | `vertex` | Gemini Interactions, in Google Cloud | A login, with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` |
 
-`vertex` needs the `google-cloud` feature in the library. The command line and the gateway have it.
+In the library, `vertex` needs the `google-cloud` feature, and an AWS login needs `Auth::aws` with the `aws` feature. The
+command line and the gateway have both.
 
 ## What each can express
 

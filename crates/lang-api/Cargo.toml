@@ -20,6 +20,8 @@ default = ["openai", "anthropic", "gemini"]
 openai = []
 anthropic = []
 gemini = []
+# `Auth::aws`, which makes keys for Amazon Bedrock from an AWS login. It adds many dependencies.
+aws = ["dep:aws-config", "dep:aws-credential-types", "dep:aws-sigv4", "tokio/sync"]
 # `Auth::google_cloud`, which finds a Google Cloud login and renews it.
 google-cloud = ["dep:gcp_auth", "tokio/sync"]
 # `Client::extract`, which reads a reply into your own type.
@@ -29,6 +31,9 @@ serde = ["dep:serde"]
 
 [dependencies]
 schemars = { workspace = true, optional = true }
+aws-config = { workspace = true, optional = true }
+aws-credential-types = { workspace = true, optional = true }
+aws-sigv4 = { workspace = true, optional = true }
 base64.workspace = true
 gcp_auth = { workspace = true, optional = true }
 httpdate.workspace = true

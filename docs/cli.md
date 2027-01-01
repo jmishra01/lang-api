@@ -18,7 +18,7 @@ Set the key of each provider you want to use:
 | `anthropic` | `ANTHROPIC_API_KEY` |
 | `gemini` | `GEMINI_API_KEY` |
 | `azure` | `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_ENDPOINT` |
-| `bedrock`, `bedrock-chat`, `bedrock-anthropic` | `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION` |
+| `bedrock`, `bedrock-chat`, `bedrock-anthropic` | `AWS_REGION`, with `AWS_BEARER_TOKEN_BEDROCK` or an AWS login |
 | `vertex` | `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, with a login instead of a key |
 
 ```bash
@@ -89,6 +89,9 @@ export AWS_REGION=us-east-1
 lang-api prompt bedrock:us.openai.gpt-6-luna "Say hello"
 lang-api prompt bedrock-anthropic:global.anthropic.claude-haiku-5-5 "Say hello"
 ```
+
+Without a key, your AWS login is used, such as a profile in `~/.aws`. It needs the permission
+`bedrock:CallWithBearerToken`.
 
 Which of the three names to use depends on the model: see
 [models in Amazon Bedrock](library.md#models-in-amazon-bedrock). `lang-api models` does not work for them, as Bedrock has
