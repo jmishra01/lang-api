@@ -18,6 +18,7 @@ Set the key of each provider you want to use:
 | `anthropic` | `ANTHROPIC_API_KEY` |
 | `gemini` | `GEMINI_API_KEY` |
 | `azure` | `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_ENDPOINT` |
+| `bedrock`, `bedrock-chat`, `bedrock-anthropic` | `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION` |
 | `vertex` | `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, with a login instead of a key |
 
 ```bash
@@ -77,6 +78,21 @@ lang-api prompt azure:<deployment> "Say hello"
 ```
 
 For a model that only has the Chat Completions API, use `azure-chat:<deployment>`.
+
+## Use a model in Amazon Bedrock
+
+Set a Bedrock key and the region, and name the model as its card in the AWS documentation does:
+
+```bash
+export AWS_BEARER_TOKEN_BEDROCK=...
+export AWS_REGION=us-east-1
+lang-api prompt bedrock:us.openai.gpt-6-luna "Say hello"
+lang-api prompt bedrock-anthropic:global.anthropic.claude-haiku-5-5 "Say hello"
+```
+
+Which of the three names to use depends on the model: see
+[models in Amazon Bedrock](library.md#models-in-amazon-bedrock). `lang-api models` does not work for them, as Bedrock has
+no such list at this address.
 
 ## Use a Gemini model in Google Cloud
 

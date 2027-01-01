@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Models in Amazon Bedrock, with a Bedrock key: `bedrock` (Responses API), `bedrock-chat` (Chat Completions) and
+  `bedrock-anthropic` (Claude) are providers of `Client::from_env` and the command line when `AWS_BEARER_TOKEN_BEDROCK` and
+  `AWS_REGION` or `AWS_DEFAULT_REGION` are set, and can be chosen with `api` in the gateway's config.
+
 ## 0.3.4 - 2027-01-01
 
 - OpenAI models in Azure: `azure` and `azure-chat` are providers of `Client::from_env` and the command line when

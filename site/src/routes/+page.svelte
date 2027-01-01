@@ -151,7 +151,7 @@
 
 <section class="wrap" id="providers">
   <h2>Providers</h2>
-  <p>OpenAI (Responses and Chat Completions), Anthropic, Gemini, and servers that speak Chat Completions, such as Ollama and vLLM. Also OpenAI models in Azure, and Gemini and Claude models in Google Cloud.</p>
+  <p>OpenAI (Responses and Chat Completions), Anthropic, Gemini, and servers that speak Chat Completions, such as Ollama and vLLM. Also OpenAI models in Azure, models in Amazon Bedrock, and Gemini and Claude models in Google Cloud.</p>
   <p><a href={doc('providers')}>See what each provider supports</a></p>
 </section>
 

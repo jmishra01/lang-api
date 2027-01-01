@@ -59,7 +59,7 @@ shorter names, point `LANG_API_GATEWAY_CONFIG` at a TOML file:
 
 ```toml
 [providers.openai]
-api = "openai"              # openai, openai-chat, azure, azure-chat, anthropic or gemini
+api = "openai"              # openai, openai-chat, anthropic or gemini; for cloud platforms see below
 key_env = "OPENAI_API_KEY"  # the variable that holds the key
 
 [providers.local]
@@ -91,6 +91,22 @@ key_env = "AZURE_OPENAI_API_KEY"
 ```
 
 The gateway takes a key for Azure, not yet a Microsoft Entra ID login.
+
+For models in Amazon Bedrock, give the address for the region and a Bedrock key:
+
+```toml
+[providers.bedrock]
+api = "bedrock"             # or bedrock-chat, for models that only have the Chat Completions API
+base_url = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
+key_env = "AWS_BEARER_TOKEN_BEDROCK"
+
+[providers.bedrock-claude]
+api = "bedrock-anthropic"
+base_url = "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic/v1"
+key_env = "AWS_BEARER_TOKEN_BEDROCK"
+```
+
+The gateway does not find an AWS login yet.
 
 For models in Google Cloud, `login` takes the place of a key. The gateway finds the login as the
 [guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-google-cloud) says, and renews it:

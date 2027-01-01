@@ -163,6 +163,9 @@ enum Api {
     OpenaiChat,
     Azure,
     AzureChat,
+    Bedrock,
+    BedrockChat,
+    BedrockAnthropic,
     Anthropic,
     Gemini,
 }
@@ -213,16 +216,17 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         };
         passed.insert(name.clone(), provider.pass);
         let auth = match (&provider.api, provider.login) {
-            (Api::Azure | Api::AzureChat, _) => azure(&name, key, url)?,
+            (Api::Azure | Api::AzureChat, _) => Auth::header("api-key", own_key(&name, key, url)?),
+            (Api::Bedrock | Api::BedrockChat | Api::BedrockAnthropic, _) => Auth::key(own_key(&name, key, url)?),
             (_, Some(Login::GoogleCloud)) => Auth::google_cloud(),
             (_, None) => Auth::key(key),
         };
         client = match provider.api {
-            Api::Openai | Api::Azure => add(client, name, OpenAi, auth, url),
+            Api::Openai | Api::Azure | Api::Bedrock => add(client, name, OpenAi, auth, url),
             // Another server only takes the older form of the Chat Completions API.
             Api::OpenaiChat if url.is_some() => add(client, name, OpenAiChat::compatible(), auth, url),
-            Api::OpenaiChat | Api::AzureChat => add(client, name, OpenAiChat::default(), auth, url),
-            Api::Anthropic => add(client, name, Anthropic, auth, url),
+            Api::OpenaiChat | Api::AzureChat | Api::BedrockChat => add(client, name, OpenAiChat::default(), auth, url),
+            Api::Anthropic | Api::BedrockAnthropic => add(client, name, Anthropic, auth, url),
             Api::Gemini => add(client, name, Gemini, auth, url),
         };
     }
@@ -449,15 +453,15 @@ fn add(
     client.provider_with(name, protocol, auth, url)
 }
 
-/// Azure has no address that is the same for all, and its own header for a key.
-fn azure(name: &str, key: String, url: Option<&str>) -> Result<Auth, String> {
+/// The key for a cloud platform, which has no address that is the same for all.
+fn own_key(name: &str, key: String, url: Option<&str>) -> Result<String, String> {
     if url.is_none() {
         return Err(format!(
-            "provider {name:?} needs base_url, the address of the Azure resource"
+            "provider {name:?} needs base_url, the address of your resource or region"
         ));
     }
     if key.is_empty() {
         return Err(format!("provider {name:?} needs key_env"));
     }
-    Ok(Auth::header("api-key", key))
+    Ok(key)
 }

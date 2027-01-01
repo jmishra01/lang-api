@@ -358,6 +358,38 @@ let client = Client::new().provider_with("claude", Anthropic, Auth::google_cloud
 
 The Claude models that Google manages have an API of another form, which is not covered.
 
+### Models in Amazon Bedrock
+
+Bedrock serves each model through one or more APIs, and `Client::from_env` adds a provider for each that this library
+speaks. It needs a [Bedrock key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html) in
+`AWS_BEARER_TOKEN_BEDROCK` and the region in `AWS_REGION` or `AWS_DEFAULT_REGION`:
+
+| Provider | For | Address |
+|---|---|---|
+| `bedrock` | Models with the Responses API, such as OpenAI's | `https://bedrock-runtime.<region>.amazonaws.com/openai/v1` |
+| `bedrock-chat` | Models with the Chat Completions API, such as GPT-OSS | the same |
+| `bedrock-anthropic` | Claude 4.7 and later | `https://bedrock-runtime.<region>.amazonaws.com/anthropic/v1` |
+
+Name a model as its [model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html) does, often with
+the area that may serve it: `bedrock:us.openai.gpt-6-luna`, `bedrock-anthropic:global.anthropic.claude-haiku-5-5`. Models
+that only have Bedrock's own Converse or Invoke API cannot be used. Claude there takes no images or files by URL, and no
+fallback models.
+
+To choose the key yourself:
+
+```rust
+use lang_api::Client;
+use lang_api::protocol::{Anthropic, OpenAi};
+
+let host = "https://bedrock-runtime.us-east-1.amazonaws.com";
+let client = Client::new()
+    .provider_at("bedrock", OpenAi, "<key>", format!("{host}/openai/v1"))
+    .provider_at("bedrock-anthropic", Anthropic, "<key>", format!("{host}/anthropic/v1"));
+```
+
+An AWS login is not found by itself yet. A function that makes short-lived keys from one can be given to `Auth::token`,
+as for Azure.
+
 ## Use what only one provider has
 
 Fields of a provider's own go in `Request::extra`, which is added to the body as it is:
