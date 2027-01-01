@@ -87,7 +87,8 @@ impl Metrics {
         self.add(CACHE_HITS, &owner(who), 1.0);
     }
 
-    /// `kind` is the provider's status, or `transport` when there was no usable reply.
+    /// `kind` is the provider's status, `login` when there was no token to send it, or `transport`
+    /// when there was no usable reply.
     pub fn failure(&self, provider: &str, kind: &str) {
         self.add(FAILURES, &[("provider", provider), ("kind", kind)], 1.0);
     }

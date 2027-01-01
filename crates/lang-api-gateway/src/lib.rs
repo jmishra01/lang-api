@@ -231,6 +231,10 @@ impl Failure {
                     .unwrap_or(StatusCode::BAD_GATEWAY),
                 retry_after: rate_limit.retry_after.map(|wait| wait.as_secs()),
             },
+            Error::Auth(_) => {
+                eprintln!("{:?}", error.to_string());
+                Self::new(StatusCode::BAD_GATEWAY, "the gateway could not log in to the provider")
+            }
             Error::Http(_) | Error::Decode(_) => {
                 eprintln!("{:?}", error.to_string());
                 Self::new(StatusCode::BAD_GATEWAY, "no usable reply from the provider")
@@ -1162,15 +1166,20 @@ async fn open(client: &Client, request: &Request, wait: bool) -> Result<Answer, 
 fn count_failure(metrics: &Metrics, model: &str, error: &Error) {
     // The provider's name, which the config sets: the model's could be anything a client sends.
     let provider = model.split_once(':').map_or(model, |(provider, _)| provider);
-    if matches!(error, Error::Api { .. } | Error::Http(_) | Error::Decode(_)) {
+    if matches!(
+        error,
+        Error::Api { .. } | Error::Auth(_) | Error::Http(_) | Error::Decode(_)
+    ) {
         metrics.failure(provider, &kind(error));
     }
 }
 
-/// A provider's status, or `transport` when there was no usable reply.
+/// A provider's status, `login` when there was no token to send it, or `transport` when there was no
+/// usable reply.
 fn kind(error: &Error) -> String {
     match error {
         Error::Api { status, .. } => status.to_string(),
+        Error::Auth(_) => "login".to_owned(),
         _ => "transport".to_owned(),
     }
 }
@@ -1212,7 +1221,7 @@ fn passing(error: &Error) -> Option<Option<Duration>> {
             rate_limit,
             ..
         } => Some(rate_limit.retry_after),
-        Error::Http(_) | Error::Decode(_) => Some(None),
+        Error::Auth(_) | Error::Http(_) | Error::Decode(_) => Some(None),
         _ => None,
     }
 }

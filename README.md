@@ -77,6 +77,11 @@ if that is set, sending only `OPENAI_CHAT_API_KEY` there.
 OPENAI_CHAT_BASE_URL=http://localhost:11434/v1 lang-api prompt openai-chat:<model> "Say hello"
 ```
 
+## Azure
+
+With `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` set, `azure:<deployment>` reaches OpenAI models in your Azure
+resource. The [guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-azure) shows how to log in with Microsoft Entra ID instead.
+
 ## CLI
 
 ```bash

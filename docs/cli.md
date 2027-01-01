@@ -17,6 +17,7 @@ Set the key of each provider you want to use:
 | `openai` | `OPENAI_API_KEY` |
 | `anthropic` | `ANTHROPIC_API_KEY` |
 | `gemini` | `GEMINI_API_KEY` |
+| `azure` | `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_ENDPOINT` |
 
 ```bash
 export OPENAI_API_KEY=...
@@ -63,6 +64,18 @@ lang-api prompt openai-chat:llama3.2 "Say hello"
 
 If the server needs a key, put it in `OPENAI_CHAT_API_KEY`. Your OpenAI key is not sent there. Without
 `OPENAI_CHAT_BASE_URL`, `openai-chat` is OpenAI's own Chat Completions API.
+
+## Use a model in Azure
+
+Set the address of your Azure resource and its key, and name the model as you named its deployment:
+
+```bash
+export AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com
+export AZURE_OPENAI_API_KEY=...
+lang-api prompt azure:<deployment> "Say hello"
+```
+
+For a model that only has the Chat Completions API, use `azure-chat:<deployment>`.
 
 ## Use it in a script
 

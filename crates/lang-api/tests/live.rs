@@ -7,6 +7,9 @@
 //! They need `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`. `OPENAI_MODEL`,
 //! `ANTHROPIC_MODEL` and `GEMINI_MODEL` pick another model.
 //!
+//! `azure` needs `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY` and, in `AZURE_OPENAI_MODEL`, the
+//! name of a deployment.
+//!
 //! `openai_chat` runs against OpenAI, or against the server at `OPENAI_CHAT_BASE_URL`:
 //!
 //! ```text
@@ -128,6 +131,18 @@ async fn anthropic_media() {
 #[ignore = "calls the real API"]
 async fn gemini_media() {
     media(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn azure() {
+    smoke(&model("azure", "AZURE_OPENAI_MODEL", "gpt-6-luna")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn azure_chat() {
+    smoke(&model("azure-chat", "AZURE_OPENAI_MODEL", "gpt-6-luna")).await;
 }
 
 #[tokio::test]

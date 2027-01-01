@@ -291,6 +291,37 @@ let client = Client::new()
 
 Models are then `anthropic:<model>` and `local:<model>`.
 
+### Models in Azure
+
+An Azure resource serves OpenAI's format at an address of its own, and takes its key in a header of its own:
+
+```rust
+use lang_api::protocol::OpenAi;
+use lang_api::{Auth, Client};
+
+let url = "https://<resource>.openai.azure.com/openai/v1";
+let client = Client::new().provider_with("azure", OpenAi, Auth::header("api-key", "<key>"), url);
+```
+
+Models are then `azure:<deployment>`, by the name you gave the deployment. `Client::from_env` does the same if
+`AZURE_OPENAI_ENDPOINT` (`https://<resource>.openai.azure.com`) and `AZURE_OPENAI_API_KEY` are set. It also adds
+`azure-chat`, for models that only have the Chat Completions API.
+
+To log in with Microsoft Entra ID instead of a key, pass a function that returns a token. It is called before every
+request, so have it keep the token until that is about to expire, as Microsoft's login libraries do:
+
+```rust
+use lang_api::protocol::OpenAi;
+use lang_api::{Auth, Client};
+
+async fn token() -> Result<String, std::io::Error> {
+    Ok("from your login library, for https://ai.azure.com/.default".to_owned())
+}
+
+let url = "https://<resource>.openai.azure.com/openai/v1";
+let client = Client::new().provider_with("azure", OpenAi, Auth::token(token), url);
+```
+
 ## Use what only one provider has
 
 Fields of a provider's own go in `Request::extra`, which is added to the body as it is:

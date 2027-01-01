@@ -5,8 +5,8 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lang_api::Client;
 use lang_api::protocol::{Anthropic, Gemini, OpenAi, OpenAiChat, Protocol};
+use lang_api::{Auth, Client};
 use serde::Deserialize;
 
 use crate::Setup;
@@ -159,6 +159,8 @@ struct Provider {
 enum Api {
     Openai,
     OpenaiChat,
+    Azure,
+    AzureChat,
     Anthropic,
     Gemini,
 }
@@ -201,6 +203,8 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
             // Another server only takes the older form of the Chat Completions API.
             Api::OpenaiChat if url.is_some() => add(client, name, OpenAiChat::compatible(), key, url),
             Api::OpenaiChat => add(client, name, OpenAiChat::default(), key, url),
+            Api::Azure => azure(client, name, OpenAi, key, url)?,
+            Api::AzureChat => azure(client, name, OpenAiChat::default(), key, url)?,
             Api::Anthropic => add(client, name, Anthropic, key, url),
             Api::Gemini => add(client, name, Gemini, key, url),
         };
@@ -428,4 +432,19 @@ fn add(
         Some(url) => client.provider_at(name, protocol, key, url),
         None => client.provider(name, protocol, key),
     }
+}
+
+/// Azure has no address that is the same for all, and its own header for a key.
+fn azure(
+    client: Client,
+    name: String,
+    protocol: impl lang_api::protocol::Protocol + 'static,
+    key: String,
+    url: Option<&str>,
+) -> Result<Client, String> {
+    let url = url.ok_or_else(|| format!("provider {name:?} needs base_url, the address of the Azure resource"))?;
+    if key.is_empty() {
+        return Err(format!("provider {name:?} needs key_env"));
+    }
+    Ok(client.provider_with(name, protocol, Auth::header("api-key", key), url))
 }

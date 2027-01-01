@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- OpenAI models in Azure: `azure` and `azure-chat` are providers of `Client::from_env` and the command line when
+  `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` are set, and can be chosen with `api` in the gateway's config.
+- `Client::provider_with` takes an `Auth`: a key in a header of your choice, or a login token that is asked for before
+  each request, so that one that expires can be replaced. A login that fails returns `Error::Auth`.
+
 ## 0.3.3 - 2027-01-01
 
 - `Client::embed` turns texts into vectors, with OpenAI and with servers that speak its format, such as Ollama and

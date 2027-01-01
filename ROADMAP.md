@@ -58,7 +58,8 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 - [x] Image and file input, reasoning controls, prompt caching
 - [x] Structured output with typed extraction and validation retry
 - [x] Refusal fallback options
-- [ ] Bedrock, Vertex and Azure
+- [x] OpenAI models in Azure
+- [ ] Bedrock and Vertex
 
 ## 0.4 Gateway
 
