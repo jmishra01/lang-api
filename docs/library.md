@@ -322,6 +322,42 @@ let url = "https://<resource>.openai.azure.com/openai/v1";
 let client = Client::new().provider_with("azure", OpenAi, Auth::token(token), url);
 ```
 
+### Models in Google Cloud
+
+Vertex AI takes a Google Cloud login, which the `google-cloud` feature finds and renews:
+
+```bash
+cargo add lang-api --features google-cloud
+```
+
+```rust
+use lang_api::protocol::Gemini;
+use lang_api::{Auth, Client};
+
+let url = "https://aiplatform.googleapis.com/v1/projects/<project>/locations/global";
+let client = Client::new().provider_with("vertex", Gemini, Auth::google_cloud(), url);
+```
+
+Models are then `vertex:<model>`, for Gemini 3 and later. `Client::from_env` does the same if `GOOGLE_CLOUD_PROJECT` and
+`GOOGLE_CLOUD_LOCATION` are set. The location is `global`, `us` or `eu`: Google does not offer this API in single regions.
+The hosts of the last two are `aiplatform.us.rep.googleapis.com` and `aiplatform.eu.rep.googleapis.com`.
+
+On your own machine, log in once with `gcloud auth application-default login`. In Google Cloud, the service account of the
+machine is used. `GOOGLE_APPLICATION_CREDENTIALS` can name the file of a service account key. For a login from outside
+Google Cloud without such a key (workload identity federation), pass a function of your own to `Auth::token`.
+
+Claude models that Anthropic manages in Google Cloud work the same way, with the ID of your workspace there:
+
+```rust
+use lang_api::protocol::Anthropic;
+use lang_api::{Auth, Client};
+
+let url = "https://claude.googleapis.com/v1/projects/<project>/locations/global/workspaces/<workspace>/invoke/v1";
+let client = Client::new().provider_with("claude", Anthropic, Auth::google_cloud(), url);
+```
+
+The Claude models that Google manages have an API of another form, which is not covered.
+
 ## Use what only one provider has
 
 Fields of a provider's own go in `Request::extra`, which is added to the body as it is:

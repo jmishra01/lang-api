@@ -32,7 +32,7 @@ jobs:
           cargo test --locked --workspace --all-features
       - name: Each provider feature on its own
         run: |
-          for features in "" openai anthropic gemini schemars serde; do
+          for features in "" openai anthropic gemini google-cloud schemars serde; do
             cargo clippy --locked -p lang-api --no-default-features --features "$features"
           done
 

@@ -148,6 +148,8 @@ struct Provider {
     api: Api,
     /// The environment variable that holds the key.
     key_env: Option<String>,
+    /// How to log in, for a provider that takes no key.
+    login: Option<Login>,
     base_url: Option<String>,
     /// Fields of the provider's own that clients may set, beside the harmless ones.
     #[serde(default)]
@@ -163,6 +165,12 @@ enum Api {
     AzureChat,
     Anthropic,
     Gemini,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Login {
+    GoogleCloud,
 }
 
 /// The providers, model names, gateway keys and budgets, cache, guardrails and metrics that a TOML file sets. `env` reads an environment variable.
@@ -188,25 +196,34 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         if name.is_empty() || name.contains(':') {
             return Err(format!("provider name {name:?} is empty or holds a colon"));
         }
+        let url = provider.base_url.as_deref();
         let key = match &provider.key_env {
+            Some(_) if provider.login.is_some() => {
+                return Err(format!("provider {name:?} has both key_env and login"));
+            }
             Some(variable) => env(variable)
                 .filter(|key| !key.is_empty())
                 .ok_or_else(|| format!("provider {name:?} needs {variable}, which is not set"))?,
             // Local servers often need none.
-            None if provider.base_url.is_some() => String::new(),
+            None if url.is_some() => String::new(),
+            None if provider.login.is_some() => {
+                return Err(format!("provider {name:?} needs base_url, the address in Google Cloud"));
+            }
             None => return Err(format!("provider {name:?} needs key_env")),
         };
         passed.insert(name.clone(), provider.pass);
-        let url = provider.base_url.as_deref();
+        let auth = match (&provider.api, provider.login) {
+            (Api::Azure | Api::AzureChat, _) => azure(&name, key, url)?,
+            (_, Some(Login::GoogleCloud)) => Auth::google_cloud(),
+            (_, None) => Auth::key(key),
+        };
         client = match provider.api {
-            Api::Openai => add(client, name, OpenAi, key, url),
+            Api::Openai | Api::Azure => add(client, name, OpenAi, auth, url),
             // Another server only takes the older form of the Chat Completions API.
-            Api::OpenaiChat if url.is_some() => add(client, name, OpenAiChat::compatible(), key, url),
-            Api::OpenaiChat => add(client, name, OpenAiChat::default(), key, url),
-            Api::Azure => azure(client, name, OpenAi, key, url)?,
-            Api::AzureChat => azure(client, name, OpenAiChat::default(), key, url)?,
-            Api::Anthropic => add(client, name, Anthropic, key, url),
-            Api::Gemini => add(client, name, Gemini, key, url),
+            Api::OpenaiChat if url.is_some() => add(client, name, OpenAiChat::compatible(), auth, url),
+            Api::OpenaiChat | Api::AzureChat => add(client, name, OpenAiChat::default(), auth, url),
+            Api::Anthropic => add(client, name, Anthropic, auth, url),
+            Api::Gemini => add(client, name, Gemini, auth, url),
         };
     }
 
@@ -425,26 +442,22 @@ fn add(
     client: Client,
     name: String,
     protocol: impl lang_api::protocol::Protocol + 'static,
-    key: String,
+    auth: Auth,
     url: Option<&str>,
 ) -> Client {
-    match url {
-        Some(url) => client.provider_at(name, protocol, key, url),
-        None => client.provider(name, protocol, key),
-    }
+    let url = url.unwrap_or(protocol.default_base_url()).to_owned();
+    client.provider_with(name, protocol, auth, url)
 }
 
 /// Azure has no address that is the same for all, and its own header for a key.
-fn azure(
-    client: Client,
-    name: String,
-    protocol: impl lang_api::protocol::Protocol + 'static,
-    key: String,
-    url: Option<&str>,
-) -> Result<Client, String> {
-    let url = url.ok_or_else(|| format!("provider {name:?} needs base_url, the address of the Azure resource"))?;
+fn azure(name: &str, key: String, url: Option<&str>) -> Result<Auth, String> {
+    if url.is_none() {
+        return Err(format!(
+            "provider {name:?} needs base_url, the address of the Azure resource"
+        ));
+    }
     if key.is_empty() {
         return Err(format!("provider {name:?} needs key_env"));
     }
-    Ok(client.provider_with(name, protocol, Auth::header("api-key", key), url))
+    Ok(Auth::header("api-key", key))
 }

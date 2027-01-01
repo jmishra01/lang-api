@@ -11,6 +11,9 @@ use crate::protocol::Protocol;
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 type Login = dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, Failure>> + Send>> + Send + Sync;
 
+#[cfg(feature = "google-cloud")]
+const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How a provider is told who is asking, for [`Client::provider_with`](crate::Client::provider_with).
 #[derive(Clone)]
 pub struct Auth(Kind);
@@ -58,6 +61,38 @@ impl Auth {
             let token = login();
             Box::pin(async move { token.await.map_err(Into::into) })
         })))
+    }
+
+    /// A Google Cloud login, for Gemini models in Vertex AI and Claude models in Google Cloud.
+    ///
+    /// It is looked for at the first request, in this order: the service account key that
+    /// `GOOGLE_APPLICATION_CREDENTIALS` names, the login made by
+    /// `gcloud auth application-default login`, the service account of the machine in Google
+    /// Cloud, and the `gcloud` command. Tokens are kept and renewed as needed. For any other kind
+    /// of login, such as one from another cloud, use [`Auth::token`].
+    ///
+    /// ```
+    /// use lang_api::{Auth, Client, protocol::Gemini};
+    ///
+    /// let url = "https://aiplatform.googleapis.com/v1/projects/<project>/locations/global";
+    /// let client = Client::new().provider_with("vertex", Gemini, Auth::google_cloud(), url);
+    /// ```
+    #[cfg(feature = "google-cloud")]
+    pub fn google_cloud() -> Self {
+        let found = Arc::new(tokio::sync::OnceCell::new());
+        Self::token(move || {
+            let found = found.clone();
+            async move {
+                // A failed search is not kept, so the next request looks again.
+                let token = async {
+                    let login: &Arc<dyn gcp_auth::TokenProvider> = found.get_or_try_init(gcp_auth::provider).await?;
+                    login.token(&["https://www.googleapis.com/auth/cloud-platform"]).await
+                };
+                // The login library would wait forever for a server that does not answer.
+                let token = tokio::time::timeout(LOGIN_TIMEOUT, token).await??;
+                Ok::<_, Failure>(token.as_str().to_owned())
+            }
+        })
     }
 
     pub(crate) async fn add(&self, request: RequestBuilder, protocol: &dyn Protocol) -> Result<RequestBuilder, Error> {

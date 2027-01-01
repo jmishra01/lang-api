@@ -95,6 +95,10 @@ impl Client {
     ///
     /// With `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` it adds `azure` and `azure-chat`,
     /// the same two APIs for the models in that Azure resource.
+    ///
+    /// With the `google-cloud` feature, and both `GOOGLE_CLOUD_PROJECT` and
+    /// `GOOGLE_CLOUD_LOCATION` set, it adds `vertex`: Gemini models in Vertex AI, with the login
+    /// that `Auth::google_cloud` finds. The location is `global`, `us` or `eu`.
     pub fn from_env() -> Self {
         #[allow(unused_mut)]
         let mut client = Self::new();
@@ -125,6 +129,12 @@ impl Client {
         #[cfg(feature = "gemini")]
         if let Some(key) = env_value("GEMINI_API_KEY") {
             client = client.provider("gemini", crate::protocol::Gemini, key);
+        }
+        #[cfg(all(feature = "gemini", feature = "google-cloud"))]
+        if let (Some(project), Some(location)) = (env_value("GOOGLE_CLOUD_PROJECT"), env_value("GOOGLE_CLOUD_LOCATION"))
+        {
+            let url = vertex_url(&project, &location);
+            client = client.provider_with("vertex", crate::protocol::Gemini, Auth::google_cloud(), url);
         }
         client
     }
@@ -340,14 +350,37 @@ fn azure_url(endpoint: &str) -> String {
     format!("{resource}/openai/v1")
 }
 
-#[cfg(all(test, feature = "openai"))]
-mod tests {
-    use super::azure_url;
+/// The locations that cover several regions have hosts of another form.
+#[cfg(all(feature = "gemini", feature = "google-cloud"))]
+fn vertex_url(project: &str, location: &str) -> String {
+    let host = match location {
+        "global" => "aiplatform.googleapis.com".to_owned(),
+        "us" | "eu" => format!("aiplatform.{location}.rep.googleapis.com"),
+        region => format!("{region}-aiplatform.googleapis.com"),
+    };
+    format!("https://{host}/v1/projects/{project}/locations/{location}")
+}
 
+#[cfg(test)]
+mod tests {
+    #[cfg(all(feature = "gemini", feature = "google-cloud"))]
+    #[test]
+    fn each_location_of_vertex_has_its_host() {
+        for (location, host) in [
+            ("global", "aiplatform.googleapis.com"),
+            ("eu", "aiplatform.eu.rep.googleapis.com"),
+            ("us-east5", "us-east5-aiplatform.googleapis.com"),
+        ] {
+            let url = format!("https://{host}/v1/projects/p/locations/{location}");
+            assert_eq!(super::vertex_url("p", location), url);
+        }
+    }
+
+    #[cfg(feature = "openai")]
     #[test]
     fn an_azure_address_gets_the_path_once() {
         for given in ["https://a.openai.azure.com/", "https://a.openai.azure.com/openai/v1/"] {
-            assert_eq!(azure_url(given), "https://a.openai.azure.com/openai/v1");
+            assert_eq!(super::azure_url(given), "https://a.openai.azure.com/openai/v1");
         }
     }
 }

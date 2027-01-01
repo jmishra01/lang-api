@@ -10,6 +10,9 @@
 //! `azure` needs `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY` and, in `AZURE_OPENAI_MODEL`, the
 //! name of a deployment.
 //!
+//! `vertex` needs the `google-cloud` feature, a Google Cloud login, `GOOGLE_CLOUD_PROJECT` and
+//! `GOOGLE_CLOUD_LOCATION`.
+//!
 //! `openai_chat` runs against OpenAI, or against the server at `OPENAI_CHAT_BASE_URL`:
 //!
 //! ```text
@@ -52,7 +55,8 @@ async fn smoke(model: &str) {
     assert!(whole.text().to_lowercase().contains("pong"), "{}", whole.text());
     assert!(whole.usage.input_tokens > 0 && whole.usage.output_tokens > 0);
     // Gemini sends no rate-limit headers, and other servers need not.
-    if !model.starts_with("gemini:") && std::env::var("OPENAI_CHAT_BASE_URL").is_err() {
+    if !model.starts_with("gemini:") && !model.starts_with("vertex:") && std::env::var("OPENAI_CHAT_BASE_URL").is_err()
+    {
         assert!(whole.rate_limit.requests_remaining.is_some(), "{:?}", whole.rate_limit);
     }
 
@@ -131,6 +135,13 @@ async fn anthropic_media() {
 #[ignore = "calls the real API"]
 async fn gemini_media() {
     media(&model("gemini", "GEMINI_MODEL", "gemini-3.6-flash")).await;
+}
+
+#[cfg(feature = "google-cloud")]
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn vertex() {
+    smoke(&model("vertex", "GEMINI_MODEL", "gemini-3.6-flash")).await;
 }
 
 #[tokio::test]

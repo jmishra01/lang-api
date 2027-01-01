@@ -59,7 +59,8 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 - [x] Structured output with typed extraction and validation retry
 - [x] Refusal fallback options
 - [x] OpenAI models in Azure
-- [ ] Bedrock and Vertex
+- [x] Gemini models in Vertex AI, and Claude models that Anthropic manages in Google Cloud
+- [ ] Bedrock
 
 ## 0.4 Gateway
 

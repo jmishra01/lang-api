@@ -148,6 +148,20 @@ fn azure_needs_an_address_and_a_key() {
 }
 
 #[test]
+fn a_google_cloud_login_needs_an_address_and_no_key() {
+    let google = |api: &str, rest: &str| format!("[providers.a]\napi = \"{api}\"\nlogin = \"google-cloud\"\n{rest}");
+    let (url, key) = ("base_url = \"http://localhost\"\n", "key_env = \"KEY\"\n");
+
+    assert!(error(&google("gemini", "")).contains("needs base_url"));
+    assert!(error(&google("gemini", &format!("{url}{key}"))).contains("both key_env and login"));
+    assert!(error(&google("azure", url)).contains("needs key_env"));
+    for (api, protocol) in [("gemini", "gemini-interactions"), ("anthropic", "anthropic-messages")] {
+        let client = load(&google(api, url), env).unwrap().client;
+        assert_eq!(client.protocol_of("a:m").unwrap(), protocol);
+    }
+}
+
+#[test]
 fn mistakes_are_reported() {
     let provider = "[providers.a]\napi = \"openai\"\n";
 
