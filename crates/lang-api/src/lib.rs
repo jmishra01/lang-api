@@ -35,6 +35,8 @@
 pub mod protocol;
 
 mod auth;
+#[cfg(feature = "aws")]
+mod aws;
 mod client;
 mod embed;
 mod error;

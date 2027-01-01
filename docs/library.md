@@ -378,17 +378,26 @@ fallback models.
 To choose the key yourself:
 
 ```rust
-use lang_api::Client;
-use lang_api::protocol::{Anthropic, OpenAi};
+use lang_api::{Auth, Client};
 
-let host = "https://bedrock-runtime.us-east-1.amazonaws.com";
-let client = Client::new()
-    .provider_at("bedrock", OpenAi, "<key>", format!("{host}/openai/v1"))
-    .provider_at("bedrock-anthropic", Anthropic, "<key>", format!("{host}/anthropic/v1"));
+let client = Client::new().bedrock("us-east-1", Auth::key("<key>"));
 ```
 
-An AWS login is not found by itself yet. A function that makes short-lived keys from one can be given to `Auth::token`,
-as for Azure.
+An AWS login can take the place of a key, with the `aws` feature. It adds many dependencies, so it is off by default:
+
+```bash
+cargo add lang-api --features aws
+```
+
+```rust
+use lang_api::{Auth, Client};
+
+let client = Client::new().bedrock("us-east-1", Auth::aws("us-east-1"));
+```
+
+The login is found where AWS's own tools look: in `AWS_ACCESS_KEY_ID` and the variables that go with it, in the profiles
+in `~/.aws`, and in the role of the machine or container in AWS. Short-lived keys are made from it and renewed. Beside the
+permissions to use models, it needs `bedrock:CallWithBearerToken`. A login made with `aws login` is not found.
 
 ## Use what only one provider has
 

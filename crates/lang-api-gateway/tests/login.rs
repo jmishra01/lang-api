@@ -4,6 +4,7 @@
 mod server;
 
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -48,13 +49,43 @@ async fn a_failed_login_is_kept_from_the_client_and_the_next_model_is_tried() {
     assert_eq!(requests.join().unwrap().len(), 1);
 }
 
-/// Stopped when dropped, also if the test fails.
-struct Gateway(Child);
+/// The gateway's own program, stopped when dropped, also if the test fails.
+struct Gateway {
+    process: Child,
+    url: String,
+}
+
+impl Gateway {
+    /// Uses `gateway.toml` in the folder, and no login of whoever runs the test.
+    fn start(folder: &Path, variables: &[(&str, &str)]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lang-api-gateway"));
+        for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("AWS_") || name.starts_with("GOOGLE_")) {
+            command.env_remove(name);
+        }
+        let mut process = command
+            .current_dir(folder)
+            .env("LANG_API_GATEWAY_CONFIG", "gateway.toml")
+            .env("LANG_API_GATEWAY_ADDRESS", "127.0.0.1:0")
+            .env("AWS_CONFIG_FILE", "none")
+            .env("AWS_SHARED_CREDENTIALS_FILE", "none")
+            .env_remove("LANG_API_GATEWAY_KEY")
+            .envs(variables.iter().copied())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut log = BufReader::new(process.stderr.take().unwrap()).lines();
+        let first = log.next().unwrap().unwrap();
+        let url = first.strip_prefix("listening on ").expect(&first).to_owned();
+        // Read to the end, so that the gateway never waits to write it.
+        std::thread::spawn(move || log.for_each(drop));
+        Self { process, url }
+    }
+}
 
 impl Drop for Gateway {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.process.kill();
+        let _ = self.process.wait();
     }
 }
 
@@ -84,19 +115,8 @@ async fn a_google_cloud_login_is_found_and_kept() {
     );
     std::fs::write(folder.join("gateway.toml"), config).unwrap();
 
-    let process = Command::new(env!("CARGO_BIN_EXE_lang-api-gateway"))
-        .current_dir(&folder)
-        .env("LANG_API_GATEWAY_CONFIG", "gateway.toml")
-        .env("LANG_API_GATEWAY_ADDRESS", "127.0.0.1:0")
-        .env("GOOGLE_APPLICATION_CREDENTIALS", "account.json")
-        .env_remove("LANG_API_GATEWAY_KEY")
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut gateway = Gateway(process);
-    let mut log = BufReader::new(gateway.0.stderr.take().unwrap()).lines();
-    let first = log.next().unwrap().unwrap();
-    let url = first.strip_prefix("listening on ").expect(&first);
+    let gateway = Gateway::start(&folder, &[("GOOGLE_APPLICATION_CREDENTIALS", "account.json")]);
+    let url = &gateway.url;
 
     for _ in 0..2 {
         let body = json!({ "model": "vertex:m", "messages": [{ "role": "user", "content": "hi" }] });
@@ -148,4 +168,41 @@ async fn each_api_of_bedrock_gets_the_key_and_the_model_as_named() {
         assert!(request.contains(&format!("\"model\":\"{model}\"")));
     }
     assert!(requests[1].contains("max_completion_tokens"));
+}
+
+#[tokio::test]
+async fn an_aws_role_is_found_and_its_key_is_kept() {
+    let role = r#"{"AccessKeyId":"ASIATEST","SecretAccessKey":"secret","Token":"session","Expiration":"2100-01-01T00:00:00Z"}"#;
+    let reply = r#"{"id":"a","model":"m","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"#;
+    let (aws, requests) = serve_each([role, reply, reply].map(|body| ("200 OK", "", body)).into());
+    let folder = std::env::temp_dir().join(format!("lang-api-role-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let config = format!(
+        "[providers.claude]\napi = \"bedrock-anthropic\"\nlogin = \"aws\"\nregion = \"eu-west-1\"\nbase_url = \"{aws}\"\n"
+    );
+    std::fs::write(folder.join("gateway.toml"), config).unwrap();
+    let role_at = format!("{aws}/role");
+
+    let gateway = Gateway::start(&folder, &[("AWS_CONTAINER_CREDENTIALS_FULL_URI", &role_at)]);
+    for _ in 0..2 {
+        let body = json!({ "model": "claude:m", "messages": [{ "role": "user", "content": "hi" }] });
+        let url = format!("{}/v1/chat/completions", gateway.url);
+        let answer = reqwest::Client::new().post(url).json(&body).send().await.unwrap();
+        assert_eq!(answer.status(), 200, "{}", answer.text().await.unwrap());
+    }
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    let requests = requests.join().unwrap();
+    assert!(requests[0].starts_with("GET /v1/role "));
+    let keys = [&requests[1], &requests[2]].map(|request| {
+        assert!(request.starts_with("POST /v1/messages "));
+        let (_, key) = request.split_once("authorization: Bearer bedrock-api-key-").unwrap();
+        key.lines().next().unwrap()
+    });
+    assert_eq!(keys[0], keys[1]);
+    let address = base64::engine::general_purpose::STANDARD.decode(keys[0]).unwrap();
+    let address = String::from_utf8(address).unwrap();
+    assert!(address.contains("X-Amz-Credential=ASIATEST%2F"));
+    assert!(address.contains("%2Feu-west-1%2Fbedrock%2F"));
+    assert!(address.contains("X-Amz-Security-Token=session"));
 }

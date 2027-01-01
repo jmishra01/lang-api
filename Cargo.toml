@@ -12,6 +12,9 @@ homepage = "https://jmishra01.github.io/lang-api/"
 
 [workspace.dependencies]
 lang-api = { path = "crates/lang-api", version = "0.3.5" }
+aws-config = "1.15.1"
+aws-credential-types = "1.4.0"
+aws-sigv4 = "1.8.0"
 axum = "0.8.9"
 base64 = "0.22"
 futures-util = "0.3.34"

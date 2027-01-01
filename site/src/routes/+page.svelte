@@ -113,7 +113,7 @@
         <li>Prompt caching</li>
         <li>JSON Schema output and typed replies</li>
         <li>Embeddings, with OpenAI and compatible servers</li>
-        <li>Login tokens that expire, and a Google Cloud login (<code>google-cloud</code> feature)</li>
+        <li>Login tokens that expire, and logins of AWS and Google Cloud (<code>aws</code> and <code>google-cloud</code> features)</li>
         <li>Retries, timeouts and rate-limit counts</li>
         <li>Fallback model when Anthropic declines</li>
         <li>An error, not a silent drop, for a setting a provider cannot express</li>

@@ -99,7 +99,7 @@ impl Client {
     /// With `AWS_BEARER_TOKEN_BEDROCK`, and the region in `AWS_REGION` or `AWS_DEFAULT_REGION`, it
     /// adds three for the models in Amazon Bedrock, by the API that a model has there: `bedrock`
     /// for OpenAI's Responses API, `bedrock-chat` for Chat Completions and `bedrock-anthropic` for
-    /// Claude.
+    /// Claude. [`Client::bedrock`] adds the same with another login.
     ///
     /// With the `google-cloud` feature, and both `GOOGLE_CLOUD_PROJECT` and
     /// `GOOGLE_CLOUD_LOCATION` set, it adds `vertex`: Gemini models in Vertex AI, with the login
@@ -140,19 +140,7 @@ impl Client {
             env_value("AWS_BEARER_TOKEN_BEDROCK"),
             env_value("AWS_REGION").or_else(|| env_value("AWS_DEFAULT_REGION")),
         ) {
-            let url = format!("https://bedrock-runtime.{region}.amazonaws.com");
-            #[cfg(feature = "openai")]
-            {
-                let url = format!("{url}/openai/v1");
-                client = client
-                    .provider_at("bedrock", crate::protocol::OpenAi, &*key, &*url)
-                    .provider_at("bedrock-chat", crate::protocol::OpenAiChat::default(), &*key, url);
-            }
-            #[cfg(feature = "anthropic")]
-            {
-                let url = format!("{url}/anthropic/v1");
-                client = client.provider_at("bedrock-anthropic", crate::protocol::Anthropic, key, url);
-            }
+            client = client.bedrock(&region, Auth::key(key));
         }
         #[cfg(all(feature = "gemini", feature = "google-cloud"))]
         if let (Some(project), Some(location)) = (env_value("GOOGLE_CLOUD_PROJECT"), env_value("GOOGLE_CLOUD_LOCATION"))
@@ -209,6 +197,34 @@ impl Client {
         };
         self.providers.insert(name.into(), provider);
         self
+    }
+
+    /// Adds `bedrock`, `bedrock-chat` and `bedrock-anthropic`, for the models that Amazon Bedrock
+    /// serves in a region through the Responses, Chat Completions and Messages APIs.
+    ///
+    /// `auth` is [`Auth::key`] with a Bedrock key, or an AWS login with `Auth::aws`.
+    #[cfg(any(feature = "openai", feature = "anthropic"))]
+    pub fn bedrock(self, region: &str, auth: Auth) -> Self {
+        let client = self;
+        let url = format!("https://bedrock-runtime.{region}.amazonaws.com");
+        #[cfg(feature = "openai")]
+        let client = {
+            let url = format!("{url}/openai/v1");
+            client
+                .provider_with("bedrock", crate::protocol::OpenAi, auth.clone(), &*url)
+                .provider_with(
+                    "bedrock-chat",
+                    crate::protocol::OpenAiChat::default(),
+                    auth.clone(),
+                    url,
+                )
+        };
+        #[cfg(feature = "anthropic")]
+        let client = {
+            let url = format!("{url}/anthropic/v1");
+            client.provider_with("bedrock-anthropic", crate::protocol::Anthropic, auth, url)
+        };
+        client
     }
 
     /// The [`Protocol::name`] spoken by the provider that a `provider:model` string names.

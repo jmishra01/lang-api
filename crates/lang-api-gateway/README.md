@@ -92,21 +92,23 @@ key_env = "AZURE_OPENAI_API_KEY"
 
 The gateway takes a key for Azure, not yet a Microsoft Entra ID login.
 
-For models in Amazon Bedrock, give the address for the region and a Bedrock key:
+For models in Amazon Bedrock, give the region, and a Bedrock key or `login = "aws"`:
 
 ```toml
 [providers.bedrock]
 api = "bedrock"             # or bedrock-chat, for models that only have the Chat Completions API
-base_url = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
+region = "us-east-1"
 key_env = "AWS_BEARER_TOKEN_BEDROCK"
 
 [providers.bedrock-claude]
 api = "bedrock-anthropic"
-base_url = "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic/v1"
-key_env = "AWS_BEARER_TOKEN_BEDROCK"
+region = "us-east-1"
+login = "aws"               # the role of the machine, for one; takes the place of key_env
 ```
 
-The gateway does not find an AWS login yet.
+The [guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-amazon-bedrock) says where an AWS
+login is looked for and which permission it needs. Without a config file, only a key is used. A `base_url` replaces the
+address that the region gives.
 
 For models in Google Cloud, `login` takes the place of a key. The gateway finds the login as the
 [guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-google-cloud) says, and renews it:

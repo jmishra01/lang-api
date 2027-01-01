@@ -8,10 +8,10 @@ use reqwest::header::HeaderValue;
 use crate::Error;
 use crate::protocol::Protocol;
 
-type Failure = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type Failure = Box<dyn std::error::Error + Send + Sync>;
 type Login = dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, Failure>> + Send>> + Send + Sync;
 
-#[cfg(feature = "google-cloud")]
+#[cfg(any(feature = "aws", feature = "google-cloud"))]
 const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How a provider is told who is asking, for [`Client::provider_with`](crate::Client::provider_with).
@@ -61,6 +61,27 @@ impl Auth {
             let token = login();
             Box::pin(async move { token.await.map_err(Into::into) })
         })))
+    }
+
+    /// An AWS login, for models in Amazon Bedrock in this region.
+    ///
+    /// It is looked for at the first request, where AWS's own tools look: the variables
+    /// `AWS_ACCESS_KEY_ID` and so on, the profiles in `~/.aws`, and the role of the machine or
+    /// container in AWS. Short-lived keys are made from it, kept, and renewed as needed. The login
+    /// needs the permission `bedrock:CallWithBearerToken` beside those to use models.
+    ///
+    /// ```
+    /// use lang_api::{Auth, Client};
+    ///
+    /// let client = Client::new().bedrock("us-east-1", Auth::aws("us-east-1"));
+    /// ```
+    #[cfg(feature = "aws")]
+    pub fn aws(region: impl Into<String>) -> Self {
+        let login = Arc::new(crate::aws::Login::new(region.into()));
+        Self::token(move || {
+            let login = login.clone();
+            async move { tokio::time::timeout(LOGIN_TIMEOUT, login.key()).await? }
+        })
     }
 
     /// A Google Cloud login, for Gemini models in Vertex AI and Claude models in Google Cloud.

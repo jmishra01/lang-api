@@ -60,7 +60,7 @@ or agent library, while a small Rust gateway that speaks several formats is the 
 - [x] Refusal fallback options
 - [x] OpenAI models in Azure
 - [x] Gemini models in Vertex AI, and Claude models that Anthropic manages in Google Cloud
-- [x] Models in Amazon Bedrock, with a key
+- [x] Models in Amazon Bedrock, with a key or an AWS login
 
 ## 0.4 Gateway
 

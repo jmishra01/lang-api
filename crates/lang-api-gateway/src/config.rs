@@ -151,6 +151,8 @@ struct Provider {
     /// How to log in, for a provider that takes no key.
     login: Option<Login>,
     base_url: Option<String>,
+    /// Where in Amazon Bedrock. It also gives the address, unless there is a `base_url`.
+    region: Option<String>,
     /// Fields of the provider's own that clients may set, beside the harmless ones.
     #[serde(default)]
     pass: Vec<String>,
@@ -173,6 +175,7 @@ enum Api {
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Login {
+    Aws,
     GoogleCloud,
 }
 
@@ -199,7 +202,22 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         if name.is_empty() || name.contains(':') {
             return Err(format!("provider name {name:?} is empty or holds a colon"));
         }
-        let url = provider.base_url.as_deref();
+        let bedrock = match provider.api {
+            Api::Bedrock | Api::BedrockChat => Some("openai"),
+            Api::BedrockAnthropic => Some("anthropic"),
+            _ => None,
+        };
+        let url = match (&provider.region, bedrock) {
+            (Some(_), None) => return Err(format!("provider {name:?} has a region, which only Bedrock takes")),
+            (Some(region), Some(path)) if provider.base_url.is_none() => {
+                Some(format!("https://bedrock-runtime.{region}.amazonaws.com/{path}/v1"))
+            }
+            (None, Some(_)) if provider.base_url.is_none() => {
+                return Err(format!("provider {name:?} needs region, such as \"us-east-1\""));
+            }
+            _ => provider.base_url,
+        };
+        let url = url.as_deref();
         let key = match &provider.key_env {
             Some(_) if provider.login.is_some() => {
                 return Err(format!("provider {name:?} has both key_env and login"));
@@ -216,9 +234,16 @@ pub fn load(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Setup, S
         };
         passed.insert(name.clone(), provider.pass);
         let auth = match (&provider.api, provider.login) {
-            (Api::Azure | Api::AzureChat, _) => Auth::header("api-key", own_key(&name, key, url)?),
-            (Api::Bedrock | Api::BedrockChat | Api::BedrockAnthropic, _) => Auth::key(own_key(&name, key, url)?),
-            (_, Some(Login::GoogleCloud)) => Auth::google_cloud(),
+            (Api::Azure | Api::AzureChat, None) => Auth::header("api-key", own_key(&name, key, url)?),
+            (_, None) if bedrock.is_some() => Auth::key(own_key(&name, key, url)?),
+            (_, Some(Login::Aws)) if bedrock.is_some() => match provider.region {
+                Some(region) => Auth::aws(region),
+                None => return Err(format!("provider {name:?} needs region, for its login")),
+            },
+            (Api::Openai | Api::OpenaiChat | Api::Anthropic | Api::Gemini, Some(Login::GoogleCloud)) => {
+                Auth::google_cloud()
+            }
+            (_, Some(_)) => return Err(format!("provider {name:?} cannot use this login")),
             (_, None) => Auth::key(key),
         };
         client = match provider.api {

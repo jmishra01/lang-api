@@ -16,6 +16,6 @@ name = "lang-api"
 path = "src/main.rs"
 
 [dependencies]
-lang-api = { workspace = true, features = ["google-cloud"] }
+lang-api = { workspace = true, features = ["aws", "google-cloud"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["full"] }

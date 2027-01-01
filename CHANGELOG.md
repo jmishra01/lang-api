@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- An AWS login can take the place of a Bedrock key. With the new `aws` feature, `Auth::aws` finds the login, such as the
+  role of a machine in AWS, and makes short-lived keys from it. The command line uses it when a region is set and a key is
+  not, and the gateway's config takes `login = "aws"`.
+- `Client::bedrock` adds the three providers of Amazon Bedrock for a region. In the gateway's config, `region` can take the
+  place of `base_url` for them.
+
 ## 0.3.5 - 2027-01-01
 
 - Models in Amazon Bedrock, with a Bedrock key: `bedrock` (Responses API), `bedrock-chat` (Chat Completions) and
