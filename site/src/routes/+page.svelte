@@ -113,6 +113,7 @@
         <li>Prompt caching</li>
         <li>JSON Schema output and typed replies</li>
         <li>Embeddings, with OpenAI and compatible servers</li>
+        <li>Login tokens that expire, and a Google Cloud login (<code>google-cloud</code> feature)</li>
         <li>Retries, timeouts and rate-limit counts</li>
         <li>Fallback model when Anthropic declines</li>
         <li>An error, not a silent drop, for a setting a provider cannot express</li>
@@ -150,7 +151,7 @@
 
 <section class="wrap" id="providers">
   <h2>Providers</h2>
-  <p>OpenAI (Responses and Chat Completions), Anthropic, Gemini, and servers that speak Chat Completions, such as Ollama and vLLM.</p>
+  <p>OpenAI (Responses and Chat Completions), Anthropic, Gemini, and servers that speak Chat Completions, such as Ollama and vLLM. Also OpenAI models in Azure, and Gemini and Claude models in Google Cloud.</p>
   <p><a href={doc('providers')}>See what each provider supports</a></p>
 </section>
 

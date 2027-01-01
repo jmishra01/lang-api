@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "base64 0.22.1",
  "gcp_auth",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-agent"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "lang-api",
  "rmcp",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-cli"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "lang-api",
  "serde_json",
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "lang-api-gateway"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "aws-lc-rs",
  "axum",

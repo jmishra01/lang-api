@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/lang-api", "crates/lang-api-cli", "crates/lang-api-gateway", "crates/lang-api-agent"]
 
 [workspace.package]
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -11,7 +11,7 @@ repository = "https://github.com/jmishra01/lang-api"
 homepage = "https://jmishra01.github.io/lang-api/"
 
 [workspace.dependencies]
-lang-api = { path = "crates/lang-api", version = "0.3.3" }
+lang-api = { path = "crates/lang-api", version = "0.3.4" }
 axum = "0.8.9"
 base64 = "0.22"
 futures-util = "0.3.34"
