@@ -1,4 +1,4 @@
-//! A provider that the gateway logs in to with a token.
+//! How the gateway tells cloud platforms who is asking.
 
 #[path = "../../lang-api/tests/common/server.rs"]
 mod server;
@@ -12,8 +12,9 @@ use aws_lc_rs::rsa::{KeyPair, KeySize};
 use base64::Engine;
 
 use lang_api::protocol::OpenAiChat;
-use lang_api::{Auth, Client};
+use lang_api::{Auth, Client, Request};
 use lang_api_gateway::Setup;
+use lang_api_gateway::config::load;
 use lang_api_gateway::routing::{Routing, Target};
 use serde_json::json;
 use server::serve_each;
@@ -112,4 +113,39 @@ async fn a_google_cloud_login_is_found_and_kept() {
         assert!(request.contains("authorization: Bearer from-google"));
         assert!(!request.contains("x-goog-api-key"));
     }
+}
+
+#[tokio::test]
+async fn each_api_of_bedrock_gets_the_key_and_the_model_as_named() {
+    let response = r#"{"id":"r","model":"m","status":"completed","output":[],"usage":{}}"#;
+    let chat = r#"{"id":"c","model":"m","choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{}}"#;
+    let message = r#"{"id":"a","model":"m","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"#;
+    let (url, requests) = serve_each([response, chat, message].map(|body| ("200 OK", "", body)).into());
+    let config = ["bedrock", "bedrock-chat", "bedrock-anthropic"]
+        .map(|api| format!("[providers.{api}]\napi = \"{api}\"\nbase_url = \"{url}\"\nkey_env = \"KEY\"\n"))
+        .concat();
+    let client = load(&config, |_| Some("aws-key".to_owned())).unwrap().client;
+
+    for model in [
+        "bedrock:us.openai.gpt-6-luna",
+        // The names of some models there hold a colon.
+        "bedrock-chat:openai.gpt-oss-120b-1:0",
+        "bedrock-anthropic:global.anthropic.claude-haiku-5-5",
+    ] {
+        let mut request = Request::new(model).user("hi");
+        request.max_output_tokens = Some(10);
+        client.send(&request).await.unwrap();
+    }
+
+    let requests = requests.join().unwrap();
+    for (request, path, model) in [
+        (&requests[0], "responses", "us.openai.gpt-6-luna"),
+        (&requests[1], "chat/completions", "openai.gpt-oss-120b-1:0"),
+        (&requests[2], "messages", "global.anthropic.claude-haiku-5-5"),
+    ] {
+        assert!(request.starts_with(&format!("POST /v1/{path} ")));
+        assert!(request.contains("authorization: Bearer aws-key"));
+        assert!(request.contains(&format!("\"model\":\"{model}\"")));
+    }
+    assert!(requests[1].contains("max_completion_tokens"));
 }

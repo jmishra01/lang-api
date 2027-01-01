@@ -148,6 +148,23 @@ fn azure_needs_an_address_and_a_key() {
 }
 
 #[test]
+fn bedrock_needs_an_address_and_a_key() {
+    for (api, protocol) in [
+        ("bedrock", "openai-responses"),
+        ("bedrock-chat", "openai-chat"),
+        ("bedrock-anthropic", "anthropic-messages"),
+    ] {
+        let bedrock = |rest: &str| format!("[providers.a]\napi = \"{api}\"\n{rest}");
+        let (url, key) = ("base_url = \"http://localhost\"\n", "key_env = \"KEY\"\n");
+
+        assert!(error(&bedrock(key)).contains("needs base_url"));
+        assert!(error(&bedrock(url)).contains("needs key_env"));
+        let client = load(&bedrock(&format!("{url}{key}")), env).unwrap().client;
+        assert_eq!(client.protocol_of("a:m").unwrap(), protocol);
+    }
+}
+
+#[test]
 fn a_google_cloud_login_needs_an_address_and_no_key() {
     let google = |api: &str, rest: &str| format!("[providers.a]\napi = \"{api}\"\nlogin = \"google-cloud\"\n{rest}");
     let (url, key) = ("base_url = \"http://localhost\"\n", "key_env = \"KEY\"\n");

@@ -10,6 +10,8 @@
 //! `azure` needs `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY` and, in `AZURE_OPENAI_MODEL`, the
 //! name of a deployment.
 //!
+//! `bedrock`, `bedrock_chat` and `bedrock_anthropic` need `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION`.
+//!
 //! `vertex` needs the `google-cloud` feature, a Google Cloud login, `GOOGLE_CLOUD_PROJECT` and
 //! `GOOGLE_CLOUD_LOCATION`.
 //!
@@ -55,8 +57,10 @@ async fn smoke(model: &str) {
     assert!(whole.text().to_lowercase().contains("pong"), "{}", whole.text());
     assert!(whole.usage.input_tokens > 0 && whole.usage.output_tokens > 0);
     // Gemini sends no rate-limit headers, and other servers need not.
-    if !model.starts_with("gemini:") && !model.starts_with("vertex:") && std::env::var("OPENAI_CHAT_BASE_URL").is_err()
-    {
+    let silent = ["gemini:", "vertex:", "bedrock"]
+        .iter()
+        .any(|name| model.starts_with(name));
+    if !silent && std::env::var("OPENAI_CHAT_BASE_URL").is_err() {
         assert!(whole.rate_limit.requests_remaining.is_some(), "{:?}", whole.rate_limit);
     }
 
@@ -142,6 +146,25 @@ async fn gemini_media() {
 #[ignore = "calls the real API"]
 async fn vertex() {
     smoke(&model("vertex", "GEMINI_MODEL", "gemini-3.6-flash")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn bedrock() {
+    smoke(&model("bedrock", "BEDROCK_MODEL", "us.openai.gpt-6-luna")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn bedrock_chat() {
+    smoke(&model("bedrock-chat", "BEDROCK_CHAT_MODEL", "us.openai.gpt-6-luna")).await;
+}
+
+#[tokio::test]
+#[ignore = "calls the real API"]
+async fn bedrock_anthropic() {
+    let default = "global.anthropic.claude-haiku-5-5";
+    smoke(&model("bedrock-anthropic", "BEDROCK_ANTHROPIC_MODEL", default)).await;
 }
 
 #[tokio::test]

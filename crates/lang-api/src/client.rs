@@ -96,6 +96,11 @@ impl Client {
     /// With `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` it adds `azure` and `azure-chat`,
     /// the same two APIs for the models in that Azure resource.
     ///
+    /// With `AWS_BEARER_TOKEN_BEDROCK`, and the region in `AWS_REGION` or `AWS_DEFAULT_REGION`, it
+    /// adds three for the models in Amazon Bedrock, by the API that a model has there: `bedrock`
+    /// for OpenAI's Responses API, `bedrock-chat` for Chat Completions and `bedrock-anthropic` for
+    /// Claude.
+    ///
     /// With the `google-cloud` feature, and both `GOOGLE_CLOUD_PROJECT` and
     /// `GOOGLE_CLOUD_LOCATION` set, it adds `vertex`: Gemini models in Vertex AI, with the login
     /// that `Auth::google_cloud` finds. The location is `global`, `us` or `eu`.
@@ -129,6 +134,25 @@ impl Client {
         #[cfg(feature = "gemini")]
         if let Some(key) = env_value("GEMINI_API_KEY") {
             client = client.provider("gemini", crate::protocol::Gemini, key);
+        }
+        #[cfg(any(feature = "openai", feature = "anthropic"))]
+        if let (Some(key), Some(region)) = (
+            env_value("AWS_BEARER_TOKEN_BEDROCK"),
+            env_value("AWS_REGION").or_else(|| env_value("AWS_DEFAULT_REGION")),
+        ) {
+            let url = format!("https://bedrock-runtime.{region}.amazonaws.com");
+            #[cfg(feature = "openai")]
+            {
+                let url = format!("{url}/openai/v1");
+                client = client
+                    .provider_at("bedrock", crate::protocol::OpenAi, &*key, &*url)
+                    .provider_at("bedrock-chat", crate::protocol::OpenAiChat::default(), &*key, url);
+            }
+            #[cfg(feature = "anthropic")]
+            {
+                let url = format!("{url}/anthropic/v1");
+                client = client.provider_at("bedrock-anthropic", crate::protocol::Anthropic, key, url);
+            }
         }
         #[cfg(all(feature = "gemini", feature = "google-cloud"))]
         if let (Some(project), Some(location)) = (env_value("GOOGLE_CLOUD_PROJECT"), env_value("GOOGLE_CLOUD_LOCATION"))

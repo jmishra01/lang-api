@@ -82,6 +82,11 @@ OPENAI_CHAT_BASE_URL=http://localhost:11434/v1 lang-api prompt openai-chat:<mode
 With `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` set, `azure:<deployment>` reaches OpenAI models in your Azure
 resource. The [guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-azure) shows how to log in with Microsoft Entra ID instead.
 
+## Amazon Bedrock
+
+With `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION` set, `bedrock:<model>`, `bedrock-chat:<model>` and
+`bedrock-anthropic:<model>` reach models in Bedrock. The [guide](https://github.com/jmishra01/lang-api/blob/main/docs/library.md#models-in-amazon-bedrock) says which to use for a model.
+
 ## Google Cloud
 
 With a Google Cloud login, `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, `vertex:<model>` reaches Gemini models in
